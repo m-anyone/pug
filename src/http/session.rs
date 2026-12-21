@@ -38,7 +38,12 @@ impl FromRequestParts<App> for Session {
             .ok_or(UNAUTHORIZED)?
             .value()
             .to_owned();
-        let username = state.db.session(&token).await?.ok_or(UNAUTHORIZED)?;
+        // Session probes and status stream reconnects can run in an idle tab.
+        let username = match parts.uri.path() {
+            "/session" | "/status" => state.db.session(&token).await?,
+            _ => state.db.renew_session(&token).await?,
+        }
+        .ok_or(UNAUTHORIZED)?;
         Ok(Self { token, username })
     }
 }

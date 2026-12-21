@@ -110,6 +110,22 @@ impl Accounts {
             .bind(digest(token)).fetch_optional(&self.0).await?)
     }
 
+    pub async fn renew_session(&self, token: &str) -> Result<Option<String>> {
+        if token.len() != 64 {
+            return Ok(None);
+        }
+        // Check and extend the live session atomically with the server clock.
+        Ok(sqlx::query_scalar(
+            "UPDATE session SET expires = unixepoch() + ?
+             WHERE token_hash = ? AND expires > unixepoch()
+             RETURNING (SELECT username FROM administrator WHERE id = 1)",
+        )
+        .bind(SESSION_SECONDS)
+        .bind(digest(token))
+        .fetch_optional(&self.0)
+        .await?)
+    }
+
     pub async fn logout(&self, token: &str) -> Result<()> {
         sqlx::query("DELETE FROM session WHERE token_hash=?")
             .bind(digest(token))
