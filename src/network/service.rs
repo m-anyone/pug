@@ -180,7 +180,7 @@ impl Network {
             Action::Radio { enabled: true } => "手动开启 Wi-Fi",
             Action::Disconnect => "手动断开",
             Action::Forget { .. } => "手动忘记网络",
-            Action::AutoConnect { .. } => "开启系统自动连接",
+            Action::EnableAutoConnect { .. } => "开启系统自动连接",
             _ if before.current.is_some() => "手动切换网络",
             _ => "手动连接",
         };

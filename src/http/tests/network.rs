@@ -59,21 +59,20 @@ async fn restore_network_reads_the_target_host_and_protects_operations() -> Resu
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
-    // Both legacy ways of disabling system auto-connect must fail before
-    // selecting a host interface, even with otherwise valid credentials.
+    // The request schema rejects attempts to switch off system auto-connect.
     for body in [
         json!({"name":"lo","action":"connect","security":"wpa","ssid":"lab",
                "password":"test-key","hidden":false,"autoConnect":false}),
         json!({"name":"lo","action":"autoConnect","id":"lab","enabled":false}),
+        json!({"name":"lo","action":"enableAutoConnect","id":"lab","enabled":false}),
     ] {
         let response = call(&app, "/api/network/wifi", "POST", body, &cookie).await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let bytes = axum::body::to_bytes(response.into_body(), 1024).await?;
-        let data: Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(data, json!({"error":"Wi-Fi 系统自动连接须保持开启"}));
+        assert!(!String::from_utf8_lossy(&bytes).contains("test-key"));
     }
     for body in [
-        json!({"name":"lo","action":"connect","security":"wpa","ssid":"lab","password":"short","hidden":false,"autoConnect":true}),
+        json!({"name":"lo","action":"connect","security":"wpa","ssid":"lab","password":"short","hidden":false}),
         json!({"name":"lo","action":"reconnect","enabled":true,"minutes":0}),
         json!({"name":"lo","action":"reconnect","enabled":true,"minutes":61}),
     ] {

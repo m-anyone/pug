@@ -1,5 +1,5 @@
 use super::{
-    Action, Properties, Security,
+    Properties, Security,
     activation::draft,
     points::access_point,
     profiles::{Settings, WIFI, describe, with_auto_connect},
@@ -97,26 +97,4 @@ fn restore_reads_the_host_setting_and_enables_only_auto_connect() {
     let updated = with_auto_connect(fields).unwrap();
     assert_eq!(updated, expected);
     assert!(saved(&updated).auto_connect);
-}
-
-#[tokio::test]
-async fn disabling_system_auto_connect_is_rejected_before_opening_dbus() {
-    for action in [
-        Action::Connect {
-            ssid: "Cafe".into(),
-            security: Security::Open,
-            password: String::new(),
-            hidden: false,
-            auto_connect: false,
-        },
-        Action::AutoConnect {
-            id: "target".into(),
-            enabled: false,
-        },
-    ] {
-        assert_eq!(
-            super::change("wlan0", &action).await,
-            Err("Wi-Fi 系统自动连接须保持开启")
-        );
-    }
 }

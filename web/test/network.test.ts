@@ -68,15 +68,18 @@ test('new hidden and scanned networks use the system auto-connect default', () =
   });
 });
 
-test('only manual profiles offer system auto-connect and Pug reconnection stays independent', async t => {
+test('only manual NetworkManager profiles offer system auto-connect and Pug reconnection stays independent', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
-  assert.equal(enableAutoConnect(profile), null);
-  const enable = enableAutoConnect({ ...profile, autoConnect: false });
+  const manual = { ...profile, autoConnect: false };
+  assert.equal(enableAutoConnect(profile, 'networkManager'), null);
+  assert.equal(enableAutoConnect(manual, 'netplan'), null);
+  assert.equal(enableAutoConnect(manual, 'unavailable'), null);
+  const enable = enableAutoConnect(manual, 'networkManager');
   assert.ok(enable);
   await apply('wlan0', enable);
   await apply('wlan0', { action: 'reconnect', enabled: false, minutes: 15 });
   assert.deepEqual(fetch.mock.calls.map(call => JSON.parse(String(call.arguments[1]?.body))), [
-    { name: 'wlan0', action: 'autoConnect', id: profile.id, enabled: true },
+    { name: 'wlan0', action: 'enableAutoConnect', id: profile.id },
     { name: 'wlan0', action: 'reconnect', enabled: false, minutes: 15 },
   ]);
 });

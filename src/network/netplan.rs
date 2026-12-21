@@ -27,6 +27,9 @@ pub(super) async fn scan(name: &str) -> Result<Vec<AccessPoint>, &'static str> {
 
 #[cfg(target_os = "linux")]
 pub(super) async fn change(name: &str, action: &Action) -> Result<(), &'static str> {
+    if matches!(action, Action::EnableAutoConnect { .. }) {
+        return Err("Netplan 已保存的网络均已开启自动连接");
+    }
     call(name, action).await
 }
 

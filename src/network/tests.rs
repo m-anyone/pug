@@ -73,8 +73,11 @@ fn scan_retains_strongest_per_security_and_checks_credential_bytes() {
     assert_eq!(list[1].signal, Some(42));
     let valid = |ssid: &str, password: &str, kind: &str| {
         serde_json::from_value::<Action>(json!({
-        "action":"connect","ssid":ssid,"password":password,"security":kind,"hidden":true,"autoConnect":true
-    })).unwrap().validate().is_ok()
+            "action":"connect","ssid":ssid,"password":password,"security":kind,"hidden":true
+        }))
+        .unwrap()
+        .validate()
+        .is_ok()
     };
     assert!(valid("  lab ", &"f".repeat(64), "wpa"));
     assert!(valid("测试", "test-key", "wpa"));
@@ -89,18 +92,20 @@ fn restore_system_auto_connect_is_required_independently_of_pug_reconnect() {
     let mut input = json!({
         "action":"connect", "ssid":"lab", "security":"open", "password":"", "hidden":false
     });
-    let parse = |value| serde_json::from_value::<Action>(value).unwrap();
-    let action = parse(input.clone());
+    let action = serde_json::from_value::<Action>(input.clone()).unwrap();
     assert!(action.validate().is_ok());
-    assert_eq!(serde_json::to_value(action).unwrap()["autoConnect"], true);
-    input["autoConnect"] = json!(true);
-    assert!(parse(input.clone()).validate().is_ok());
-    input["autoConnect"] = json!(false);
-    assert!(parse(input).validate().is_err());
+    assert_eq!(serde_json::to_value(action).unwrap(), input);
     for enabled in [false, true] {
-        let action = parse(json!({"action":"autoConnect", "id":"42", "enabled":enabled}));
-        assert_eq!(action.validate().is_ok(), enabled);
+        input["autoConnect"] = json!(enabled);
+        assert!(serde_json::from_value::<Action>(input.clone()).is_err());
     }
+    let enable = json!({"action":"enableAutoConnect", "id":"42"});
+    assert!(
+        serde_json::from_value::<Action>(enable)
+            .unwrap()
+            .validate()
+            .is_ok()
+    );
     let mut state = State::default();
     let mut wifi = card();
     state.observe(&wifi);

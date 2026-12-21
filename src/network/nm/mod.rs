@@ -120,7 +120,6 @@ pub(super) async fn scan(name: &str) -> Result<Vec<AccessPoint>, &'static str> {
 }
 
 pub(super) async fn change(name: &str, action: &Action) -> Result<(), &'static str> {
-    action.validate()?;
     let card = Card::open(name).await.map_err(|_| UNAVAILABLE)?;
     // Return only controlled messages. D-Bus errors can contain input values.
     match action {
@@ -139,11 +138,10 @@ pub(super) async fn change(name: &str, action: &Action) -> Result<(), &'static s
             security,
             password,
             hidden,
-            ..
         } => card.connect(ssid, *security, password, *hidden).await,
         Action::Activate { id } => card.activate(id).await,
         Action::Forget { id } => card.forget(id).await,
-        Action::AutoConnect { id, .. } => card.enable_auto_connect(id).await,
+        Action::EnableAutoConnect { id } => card.enable_auto_connect(id).await,
     }
 }
 

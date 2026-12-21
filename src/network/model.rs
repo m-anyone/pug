@@ -74,35 +74,20 @@ pub enum Action {
     Forget {
         id: String,
     },
-    AutoConnect {
+    EnableAutoConnect {
         id: String,
-        enabled: bool,
     },
     Connect {
         ssid: String,
         security: Security,
         password: String,
         hidden: bool,
-        // Older clients send this flag explicitly. New connections always opt in.
-        #[serde(default = "default_auto_connect")]
-        auto_connect: bool,
     },
-}
-
-fn default_auto_connect() -> bool {
-    true
 }
 
 impl Action {
     pub fn validate(&self) -> Result<(), &'static str> {
         let valid = match self {
-            Self::Connect {
-                auto_connect: false,
-                ..
-            }
-            | Self::AutoConnect { enabled: false, .. } => {
-                return Err("Wi-Fi 系统自动连接须保持开启");
-            }
             Self::Connect {
                 ssid,
                 security,
@@ -121,7 +106,7 @@ impl Action {
                 };
                 valid_key && valid_ssid(ssid) && !password.chars().any(char::is_control)
             }
-            Self::Activate { id } | Self::Forget { id } | Self::AutoConnect { id, .. } => {
+            Self::Activate { id } | Self::Forget { id } | Self::EnableAutoConnect { id } => {
                 (1..=128).contains(&id.len()) && !id.chars().any(char::is_control)
             }
             _ => true,

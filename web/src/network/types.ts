@@ -52,8 +52,7 @@ export type Connection = {
 export type Command =
   | { action: 'radio'; enabled: boolean }
   | { action: 'disconnect' }
-  | { action: 'activate' | 'forget'; id: string }
-  | { action: 'autoConnect'; id: string; enabled: true }
+  | { action: 'activate' | 'forget' | 'enableAutoConnect'; id: string }
   | { action: 'reconnect'; enabled: boolean; minutes: number }
   | Connection;
 

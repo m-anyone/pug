@@ -8,9 +8,10 @@ export function newConnection(point?: AccessPoint): Connection {
   };
 }
 
-// The host can have older or externally managed profiles with auto-connect off.
-export function enableAutoConnect(profile: Saved) {
-  return profile.autoConnect ? null : { action: 'autoConnect', id: profile.id, enabled: true } as const;
+// NetworkManager can have externally managed profiles with auto-connect off.
+export function enableAutoConnect(profile: Saved, backend: Device['backend']) {
+  if (backend !== 'networkManager' || profile.autoConnect) return null;
+  return { action: 'enableAutoConnect', id: profile.id } as const;
 }
 
 // Count bytes on the wire. SSIDs and passphrases can contain meaningful spaces.

@@ -74,7 +74,7 @@ export function Networks({ device, disabled, submit, ask }: {
         {saved.length ? (
           <ul className={styles.list}>
             {saved.map(profile => {
-              const enable = enableAutoConnect(profile);
+              const enable = enableAutoConnect(profile, device.backend);
               return (
                 <li key={profile.id} className={styles.saved}>
                   <div className={styles.text}>
