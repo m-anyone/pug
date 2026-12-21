@@ -43,13 +43,16 @@ export function useWorkspace(snapshot: Snapshot) {
       const index = items.findIndex(item => item.id === task.id);
       return index < 0 ? [summary(task), ...items] : items.with(index, summary(task));
     });
-    window.scrollTo(0, 0);
   }
 
   function select(task: Summary, keep = false) {
     if (load.isPending) return;
     load.mutate(task.id, {
-      onSuccess(value) { open(value, keep); },
+      onSuccess(value) {
+        open(value, keep);
+        // Scroll only when loading a task. Saving keeps the run button in view.
+        window.scrollTo(0, 0);
+      },
       onError() { void client.invalidateQueries({ queryKey: ['tasks'] }); },
     });
   }

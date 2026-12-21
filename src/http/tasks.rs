@@ -64,6 +64,7 @@ async fn one(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Preview {
+    #[serde(default)]
     plans: Vec<Plan>,
 }
 

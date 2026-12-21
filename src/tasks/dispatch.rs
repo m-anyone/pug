@@ -36,8 +36,11 @@ impl Tasks {
     pub(super) async fn tick(&self) -> Result<()> {
         let zone = system::local_timezone();
         let now = system::unix_time() as i64;
+        // Only scheduled tasks need a minute check. Manual runs read the saved
+        // definition directly, including after a restore with no plans field.
         let rows = sqlx::query_as::<_, (i64, i64, Json<Vec<Plan>>)>(
-            "SELECT id,version,json_extract(definition,'$.plans') FROM task",
+            "SELECT id,version,json_extract(definition,'$.plans') FROM task
+             WHERE json_array_length(definition,'$.plans') > 0",
         )
         .fetch_all(&self.db)
         .await?;

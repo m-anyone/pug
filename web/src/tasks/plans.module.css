@@ -20,7 +20,7 @@
 .params input { padding-inline: 8px; }
 .rule[data-enabled="false"] :is(select, input[type=time], input[type=text], .days) { opacity: .62; }
 .cron input { font-family: ui-monospace, Menlo, monospace; }
-.empty { color: var(--muted); text-align: center; padding-block: 24px; }
+.empty { text-align: center; padding-block: 24px; }
 
 .days {
   display: grid;
@@ -80,6 +80,7 @@
 }
 
 @container (max-width: 22rem) {
+  .empty { padding-block: 14px 0; }
   .params { gap: 5px; grid-template-columns: minmax(80px, 1fr) minmax(104px, 1.25fr) auto auto; }
   .params select { padding-left: 7px; padding-right: 24px; }
   .params input { padding-inline: 4px; }

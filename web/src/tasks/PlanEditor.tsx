@@ -46,27 +46,34 @@ export function PlanEditor({ rules, edit, preview, snapshot, updatedAt }: {
   return (
     <>
       <Group justify="space-between" gap="xs">
-        <h2><CalendarClock size={18} />运行计划</h2>
+        <h2><CalendarClock size={18} />运行计划 <span className={styles.hint}>可选</span></h2>
         <Button variant="subtle" size="compact-sm" leftSection={<Plus size={15} />} disabled={rules.length >= limit}
           onClick={() => edit([...rules, newRule()])}>添加计划</Button>
       </Group>
-      {!rules.length && <p className={styles.empty}>仅手动运行</p>}
+      {!rules.length && (
+        <div className={styles.empty}>
+          <Text fw={600} size="sm">仅手动运行</Text>
+          <Text size="sm" c="var(--muted)" mt={4}>保存任务后, 点击"立即运行"执行脚本.</Text>
+        </div>
+      )}
       {rules.map((rule, i) => (
         <RuleRow key={i} rule={rule} number={i + 1} edit={next => edit(rules.with(i, next))}
           remove={() => edit(rules.toSpliced(i, 1))} />
       ))}
       {rules.length >= limit && <Text size="sm" c="var(--muted)">已达到 {limit} 条计划的上限</Text>}
-      <div className={styles.forecast}>
-        <Group gap="xs" justify="space-between">
-          <h3><Clock3 size={16} />接下来 3 次运行</h3>
-          <span className={styles.hint}>{preview.timezone}</span>
-        </Group>
-        <div aria-live="polite"><Upcoming preview={preview} timezone={preview.timezone} /></div>
-        <div className={styles.host}>
-          <span className={styles.hint}>主机时间</span>
-          <HostTime time={snapshot.time} updatedAt={updatedAt} timezone={preview.timezone} />
+      {!!rules.length && (
+        <div className={styles.forecast}>
+          <Group gap="xs" justify="space-between">
+            <h3><Clock3 size={16} />接下来 3 次运行</h3>
+            <span className={styles.hint}>{preview.timezone}</span>
+          </Group>
+          <div aria-live="polite"><Upcoming preview={preview} timezone={preview.timezone} /></div>
+          <div className={styles.host}>
+            <span className={styles.hint}>主机时间</span>
+            <HostTime time={snapshot.time} updatedAt={updatedAt} timezone={preview.timezone} />
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

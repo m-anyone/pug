@@ -28,6 +28,28 @@ test('manual drafts respect account, name, timeout and UTF-8 byte limits', () =>
   ]) assert.ok(problem({ ...valid, ...patch }, snapshot.users));
 });
 
+test('clearing the last schedule saves a manual task before an explicit run', async t => {
+  const manual = { ...task, revision: '1-2-UTC', plans: [], next: [] };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(manual));
+  const draft = edit(snapshot, task);
+  draft.fields = { ...draft.fields, plans: [] };
+  assert.ok(changed(draft));
+  assert.equal(problem(draft.fields, snapshot.users), null);
+  const saved = await execute({ kind: 'save', draft, requestId: requestId() });
+  assert.equal(saved.kind, 'save');
+  assert.equal(fetch.mock.callCount(), 1);
+  const [path, options] = fetch.mock.calls[0].arguments;
+  assert.equal(path, '/api/tasks/1');
+  assert.equal(options?.method, 'PUT');
+  assert.deepEqual(JSON.parse(String(options?.body)).task.plans, []);
+
+  await execute({ kind: 'run', task: saved.task, requestId: requestId() });
+  assert.equal(fetch.mock.callCount(), 2);
+  const [runPath, runOptions] = fetch.mock.calls[1].arguments;
+  assert.equal(runPath, '/api/tasks/1/run');
+  assert.equal(JSON.parse(String(runOptions?.body)).revision, manual.revision);
+});
+
 test('new tasks use the first available account, restored tasks keep their saved user', () => {
   const granted = { ...snapshot, users: ['root', 'backup', 'pug-task'] };
   const draft = edit(granted);

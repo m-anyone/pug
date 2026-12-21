@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Tooltip } from '@mantine/core';
+import { ActionIcon, Button, Group, Tooltip } from '@mantine/core';
 import { List, Pencil, Play, Trash2 } from 'lucide-react';
 import { localTime } from '../shared/format';
 import shared from '../shared/shared.module.css';
@@ -31,6 +31,7 @@ export function TaskList({ snapshot, updatedAt, edit, run, remove, loading }: {
               const enabled = task.plans.filter(p => p.enabled);
               const running = task.last?.status === 'running';
               const unavailable = !snapshot.users.includes(task.user);
+              const runLabel = running ? '运行中' : '立即运行';
               return (
                 <tr key={task.id}>
                   <td data-label="任务名称">
@@ -48,10 +49,11 @@ export function TaskList({ snapshot, updatedAt, edit, run, remove, loading }: {
                   <td data-label="最近结果"><RunStatus run={task.last} /></td>
                   <td data-label="操作">
                     <Group justify="end" wrap="nowrap" gap={0}>
-                      <Tooltip label={running ? '运行中' : unavailable ? '执行用户已不可用' : '立即运行'}>
-                        <ActionIcon variant="subtle" size="lg" color="gray" aria-label={`运行 ${task.name}`}
-                          disabled={running || unavailable || !!loading} onClick={() => run(task)}><Play size={16} /></ActionIcon>
-                      </Tooltip>
+                      <Button variant="light" size="xs" mr={4} leftSection={<Play size={14} />}
+                        aria-label={`${runLabel} ${task.name}`} title={unavailable ? '执行用户已不可用' : undefined}
+                        disabled={running || unavailable || !!loading} onClick={() => run(task)}>
+                        {runLabel}
+                      </Button>
                       <Tooltip label="编辑">
                         <ActionIcon variant="subtle" size="lg" color="gray" aria-label={`编辑 ${task.name}`}
                           loading={loading === task.id} disabled={!!loading} onClick={() => edit(task)}><Pencil size={16} /></ActionIcon>

@@ -154,6 +154,38 @@ async fn script_crud_preview_and_stale_writes_on_a_subpath() -> Result<()> {
 }
 
 #[tokio::test]
+async fn tasks_accept_omitted_plans_and_removing_the_last_plan() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Accounts::open(&dir.path().join("test.db"), true).await?;
+    let (name, password) = db.initialize().await?.unwrap();
+    let cookie = format!("pug_session={}", db.login(&name, password).await?.unwrap());
+    let app = router(&Config::default(), db)?;
+    let write = async |path: &str, method: &str, data: Value| {
+        response_json(call(&app, path, method, data, &cookie).await).await
+    };
+    let preview = write("/api/tasks/preview", "POST", json!({})).await?;
+    assert_eq!(preview["next"], json!([]));
+    let mut body = json!({"timezone":preview["timezone"], "task":{
+        "name":"手动检查","code":"echo ok","interpreter":"sh","timeout":1,"user":"pug-task"
+    }});
+    let manual = write("/api/tasks", "POST", body.clone()).await?;
+    assert_eq!(manual["plans"], json!([]));
+    assert_eq!(manual["next"], json!([]));
+    let path = format!("/api/tasks/{}", manual["id"]);
+    body["revision"] = manual["revision"].clone();
+    body["task"]["plans"] = json!([{"kind":"daily","cron":"0 3 * * *","enabled":true}]);
+    let scheduled = write(&path, "PUT", body.clone()).await?;
+    assert_eq!(scheduled["next"].as_array().unwrap().len(), 3);
+    body["revision"] = scheduled["revision"].clone();
+    body["task"]["plans"] = json!([]);
+    let cleared = write(&path, "PUT", body).await?;
+    assert_eq!(cleared["plans"], json!([]));
+    assert_eq!(cleared["next"], json!([]));
+    assert!(cleared["last"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
 async fn task_writes_validate_identity_and_schedule_before_launch() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;

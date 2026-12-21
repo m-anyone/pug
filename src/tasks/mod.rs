@@ -34,6 +34,8 @@ pub(crate) struct Definition {
     pub interpreter: String,
     pub user: String,
     pub timeout: i64,
+    // A manual-only task accepts an omitted schedule and stores an empty list.
+    #[serde(default)]
     pub plans: Vec<Plan>,
 }
 
