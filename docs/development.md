@@ -1,5 +1,7 @@
 # 在 Mac 上开发 Pug
 
+Pug 将 React 前端嵌入 Rust 程序, 同一份 Linux 可执行文件提供 Web 服务和 CLI. Ubuntu 上的系统设置通过 D-Bus 读写, 服务和重启计划由 systemd 管理.
+
 Mac 负责编辑源码和运行 Vite. Ubuntu 虚拟机负责 Linux 编译, 运行和系统设置测试. 开发后端以 root 身份运行并读写虚拟机里的 `/opt/pug`. 请使用独立的开发虚拟机, 主机名和时区修改会真实生效.
 
 ## 准备环境
@@ -63,3 +65,27 @@ make dev
 | `make deploy` | 构建优化版并在 Ubuntu 调用 `pug install` |
 
 虚拟机的源码快照和 Cargo 缓存保存在开发用户的 `~/.cache/pug-dev/`. 多次编译共用 `target` 目录. 本地构建统一标为开发版, 包括 `make build` 和 `make deploy` 使用的优化构建. 设置页会显示开发版提示, 在线检查和升级入口均已停用. 开发时通过源码构建新版本, 以 `make dev` 启动最新后端.
+
+## 联调要点
+
+### 配置和数据
+
+[配置模板](../config.example.toml) 对应虚拟机中的 `/opt/pug/config.toml`. 出站代理按字段读取 `proxy.http`, `proxy.https` 和 `proxy.no_proxy`. 空字段分别回退到进程环境中的 `HTTP_PROXY`, `HTTPS_PROXY` 和 `NO_PROXY`. 排查代理问题时, 分别核对前台进程和 systemd 服务的环境.
+
+账号和会话共用 `/opt/pug/data/pug.db`. CLI 和 Web 服务通过 `/run/pug-maintenance.lock` 协调维护操作, 通过 `/run/pug-service.lock` 保证单实例运行.
+
+### 实时状态和并发编辑
+
+[状态采集器](../src/system/monitor.rs) 每 2 秒通过 SSE 推送一次快照, [前端](../web/src/status/history.ts) 保留最近 60 秒的趋势. 通过反向代理联调时, 保留完整的子路径并关闭 SSE 响应缓冲.
+
+系统设置和重启计划分别携带修订号 `revision`. 重启计划的修订号也包含系统时区. 写入时缺少修订号返回 HTTP 428, 修订冲突返回 HTTP 409 和最新值 `current`. [前端](../web/src/api/revision.ts) 更新服务器快照并保留本地草稿, 便于复现和核对多客户端冲突.
+
+### 重启计划
+
+**启用计划会真实重启开发虚拟机.** [重启模块](../src/reboot/mod.rs) 将计划保存在 `/opt/pug/data/reboot.json`, 由 `pug-reboot.timer` 和 `pug-reboot.service` 独立执行. 停止 Web 服务后定时器仍然有效. 测试结束时请停用所有计划并保存.
+
+每台主机最多保存 32 条计划, 同一星期几的同一分钟只能启用一次. 执行前按系统时区复核当前星期和分钟, 跳过已错过的任务. 开关机记录取自 wtmp, wtmpdb 或 systemd journal, 最多返回最近 30 条. 缺少历史记录时使用内核报告的本次启动时间.
+
+## 发布
+
+双架构构建, 发布密钥和更新验证流程见[发布文档](release.md).
