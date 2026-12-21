@@ -30,7 +30,7 @@ impl Accounts {
     #[cfg(test)]
     pub(crate) async fn open(file: &Path, initialize: bool) -> Result<Self> {
         if !initialize {
-            return Self::portable(file, false).await;
+            return Self::for_reset(file, &file.with_extension("sessions.db")).await;
         }
         Self::with_local(
             file,
@@ -41,28 +41,29 @@ impl Accounts {
     }
 
     pub(crate) async fn with_local(file: &Path, history: &Path, sessions: &Path) -> Result<Self> {
-        let db = Self::connect(file, true, Some((history, sessions))).await?;
+        let db = Self::connect(file, true, storage::pool(sessions, Some(history))?).await?;
         storage::initialize(&db.0).await?;
         crate::network::initialize(&db.0).await?;
         Ok(db)
     }
 
-    // Account-only CLI operations and initial setup need only the portable file.
-    pub(crate) async fn portable(file: &Path, initialize: bool) -> Result<Self> {
-        Self::connect(file, initialize, None).await
+    // A CLI reset revokes local sessions even while the service is stopped.
+    pub(crate) async fn for_reset(file: &Path, sessions: &Path) -> Result<Self> {
+        Self::connect(file, false, storage::pool(sessions, None)?).await
     }
 
-    async fn connect(file: &Path, initialize: bool, local: Option<(&Path, &Path)>) -> Result<Self> {
+    pub(crate) async fn portable(file: &Path, initialize: bool) -> Result<Self> {
+        Self::connect(file, initialize, SqlitePoolOptions::new()).await
+    }
+
+    async fn connect(file: &Path, initialize: bool, pool: SqlitePoolOptions) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(file)
             .create_if_missing(initialize)
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(5));
-        let mut pool = SqlitePoolOptions::new().max_connections(4);
-        if let Some((history, sessions)) = local {
-            pool = storage::attach(pool, history, sessions)?;
-        }
         let pool = pool
+            .max_connections(4)
             .connect_with(options)
             .await
             .with_context(|| format!("Cannot open {}", file.display()))?;

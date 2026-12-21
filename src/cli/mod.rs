@@ -109,7 +109,12 @@ pub async fn run() -> Result<()> {
         Command::Username | Command::ResetUsername | Command::ResetPassword => {
             let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
-            let db = Accounts::portable(Path::new(DATABASE), false).await?;
+            let db = if matches!(command, Command::Username) {
+                Accounts::portable(Path::new(DATABASE), false).await?
+            } else {
+                let (_, sessions) = install::local::prepare()?;
+                Accounts::for_reset(Path::new(DATABASE), &sessions).await?
+            };
             match command {
                 Command::Username => println!("{}", db.username().await?),
                 Command::ResetUsername => prompt::reset_username(&db).await?,

@@ -108,6 +108,50 @@ def check_archive(probe, archive):
     assert all(token not in data for data in (sessions, runs, archive))
 
 
+def purge():
+    run(CLI, "uninstall", "--purge", input=b"y\n")
+    assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+
+
+def check_session_swap(binary, source, archive, day):
+    # Both independent installations still have their initial administrator
+    # revision. Keep the same URL and host databases across both volume changes.
+    credentials = run(binary, "install", "--port", str(source.port), "--base-path", "/restore/")
+    local = TaskProbe(source.port, credentials, day)
+    assert local.login != source.login
+    assert local.request("session")["username"] == local.login["Username"]
+
+    run(CLI, "stop")
+    check_portable(reboot=False)
+    database = ROOT / "data/pug.db"
+    original = database.read_bytes()
+    database.write_bytes(run("tar", "-xOf", "-", "pug/data/pug.db", input=archive))
+    run(CLI, "install")
+    local.request("session", expected=401)
+    source.sign_in()
+    run(CLI, "install")
+    assert source.request("session")["username"] == source.login["Username"]
+
+    # Switching back must also retire the newer login and keep the old one revoked.
+    run(CLI, "stop")
+    check_portable(reboot=False)
+    database.write_bytes(original)
+    run(CLI, "start")
+    source.request("session", expected=401)
+    local.request("session", expected=401)
+    local.sign_in()
+
+    # Restore the exact account snapshot immediately after a CLI revocation.
+    run(CLI, "reset-username", input=b"restore-admin\n")
+    local.request("session", expected=401)
+    run(CLI, "stop")
+    check_portable(reboot=False)
+    database.write_bytes(original)
+    run(CLI, "start")
+    local.request("session", expected=401)
+    local.sign_in()
+
+
 def check_network(probe, configured=()):
     # Compare with live hardware. Restoring a server can change every interface.
     cards = {p.name for p in Path("/sys/class/net").iterdir() if p.name not in ("lo", "lo0")}
@@ -159,8 +203,7 @@ def run_fixture(binary):
     archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
     check_archive(probe, archive)
     old_output = probe.output
-    run(CLI, "uninstall", "--purge", input=b"y\n")
-    assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+    purge()
     # Remove just the test artifact to simulate a fresh host. The backup
     # must carry the task definition without bringing its files back.
     assert ARTIFACT.read_bytes() == b"result\n"
@@ -207,9 +250,10 @@ def run_fixture(binary):
     task = probe.request(probe.task)
     assert not any(plan["enabled"] for plan in task["plans"])
     assert task["last"] is None and not probe.request("tasks/runs")
-    run(CLI, "uninstall", "--purge", input=b"y\n")
-    assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+    purge()
     ARTIFACT.unlink()
+    check_session_swap(binary, probe, archive, day)
+    purge()
     print("Pug restore test passed")
 
 

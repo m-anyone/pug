@@ -57,7 +57,6 @@ impl Accounts {
             None
         };
         // Serialize the final session check with logouts and credential changes.
-        // The revision invalidates every session even for a main-only CLI reset.
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         if let Some(token) = token
             && Self::session_on(&mut tx, token).await?.is_none()
@@ -74,6 +73,14 @@ impl Accounts {
         .bind(hash)
         .execute(&mut *tx)
         .await?;
+        // Restoring an older backup can also restore the old revision and
+        // credentials. Delete revoked sessions before reporting success.
+        // A CLI reset before the first service start has an empty local file.
+        if result.rows_affected() == 1 && super::session::exists(&mut tx).await? {
+            sqlx::query("DELETE FROM sessions.session")
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         Ok(result.rows_affected() == 1)
     }
