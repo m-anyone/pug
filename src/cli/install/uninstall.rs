@@ -29,6 +29,8 @@ pub async fn uninstall(purge: bool) -> Result<()> {
             return Ok(());
         }
     }
+    let _pause = lock::pause_launches()?;
+    crate::tasks::ensure_idle().await?;
     if installed {
         systemctl(&["stop", "pug.service"])?;
     }

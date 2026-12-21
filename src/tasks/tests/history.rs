@@ -244,7 +244,7 @@ async fn restore_keeps_task_definitions_and_starts_a_new_history() -> anyhow::Re
         .claim(saved.id, &saved.revision, Trigger::Manual(&token, None))
         .await?
         .unwrap();
-    assert_eq!(worker, Some(example()));
+    assert!(worker);
     let result = runner::Outcome {
         status: "success".into(),
         exit_code: Some(0),

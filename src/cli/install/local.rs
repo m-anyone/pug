@@ -8,7 +8,8 @@ use std::{
 };
 
 pub(super) const DIR: &str = "/var/lib/pug";
-const DATABASES: [&str; 2] = ["task-runs.db", "sessions.db"];
+const HISTORY: &str = "task-runs.db";
+const DATABASES: [&str; 2] = [HISTORY, "sessions.db"];
 
 fn files(dir: &Path) -> impl Iterator<Item = PathBuf> {
     DATABASES.into_iter().flat_map(move |name| {
@@ -47,6 +48,24 @@ fn managed(dir: &Path) -> Result<bool> {
 
 pub(crate) fn prepare() -> Result<(PathBuf, PathBuf)> {
     prepare_in(Path::new(DIR))
+}
+
+// Workers outlive the panel. Only open the existing, protected history.
+pub(crate) fn worker_history() -> Result<PathBuf> {
+    worker_history_in(Path::new(DIR))
+}
+
+fn worker_history_in(dir: &Path) -> Result<PathBuf> {
+    paths::check_dir(dir)?;
+    ensure!(paths::marked(dir)?, "Missing local installation marker");
+    let file = dir.join(HISTORY);
+    paths::check_file(&file)?;
+    let meta = file.symlink_metadata()?;
+    ensure!(
+        dir.metadata()?.mode() & 0o077 == 0 && meta.mode() & 0o077 == 0 && meta.nlink() == 1,
+        "Unsafe task history permissions"
+    );
+    Ok(file)
 }
 
 fn prepare_in(dir: &Path) -> Result<(PathBuf, PathBuf)> {
@@ -88,6 +107,22 @@ fn clear(dir: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn workers_require_existing_private_history() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("pug");
+        assert!(worker_history_in(&dir).is_err());
+        assert!(!dir.exists());
+        let (history, _) = prepare_in(&dir)?;
+        assert_eq!(worker_history_in(&dir)?, history);
+        fs::set_permissions(&history, fs::Permissions::from_mode(0o644))?;
+        assert!(worker_history_in(&dir).is_err());
+        fs::set_permissions(&history, fs::Permissions::from_mode(0o600))?;
+        fs::hard_link(&history, root.path().join("linked"))?;
+        assert!(worker_history_in(&dir).is_err());
+        Ok(())
+    }
 
     #[test]
     fn prepare_keeps_existing_data_and_protects_both_databases() -> Result<()> {

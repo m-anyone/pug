@@ -55,6 +55,9 @@ pub async fn install(
         "Edit the existing {CONFIG} to change HTTP settings"
     );
     let initial = fresh.then(|| initial_config(host, port, base_path));
+    // A failed fresh restore removes its new history database on rollback.
+    // Let the new service hand jobs to systemd only after installation commits.
+    let _pause = program.absent().then(lock::pause_launches).transpose()?;
     let mut changes = Changes::default();
     if let Err(error) = apply(&mut changes, program, initial).await {
         changes
@@ -124,6 +127,7 @@ async fn apply(changes: &mut Changes, program: Program, initial: Option<String>)
     if program.absent() {
         // A fresh restore or reinstall starts with this host's own sessions
         // and task history. In-place upgrades keep their local databases.
+        crate::tasks::ensure_idle().await?;
         local::purge()?;
         changes.new_local_databases();
     }

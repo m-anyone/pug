@@ -1,11 +1,14 @@
 mod dispatch;
 mod history;
+mod recovery;
 mod runner;
 pub(crate) mod schedule;
 pub(crate) mod storage;
 mod store;
 #[cfg(test)]
 mod tests;
+mod units;
+mod worker;
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -14,6 +17,7 @@ pub(crate) use history::Run;
 use schedule::Plan;
 pub(crate) use store::Task;
 pub(crate) use store::disarm;
+pub(crate) use worker::{ensure_idle, run as run_worker};
 
 #[derive(Clone)]
 pub(crate) struct Tasks {

@@ -1,10 +1,12 @@
 use sqlx::types::Json;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::{
-    Definition, Error, Plan, Result, Run, Tasks, runner, schedule,
+    Error, Plan, Result, Run, Tasks,
+    recovery::HANDOFF,
+    runner, schedule,
     store::{Record, revision},
-    validate_key,
+    validate_key, worker,
 };
 use crate::system;
 
@@ -15,7 +17,7 @@ pub(super) enum Trigger<'a> {
 
 impl Tasks {
     pub(crate) async fn start(&self) -> Result<()> {
-        self.recover().await?;
+        self.start_recovery().await?;
         let tasks = self.clone();
         tokio::spawn(async move {
             // Re-anchor each tick to the host wall clock. After a suspension
@@ -75,25 +77,49 @@ impl Tasks {
     }
 
     async fn dispatch(&self, id: i64, base: &str, trigger: Trigger<'_>) -> Result<Option<Run>> {
-        let Some((run, definition)) = self.claim(id, base, trigger).await? else {
+        let scheduled = matches!(trigger, Trigger::Scheduled(_));
+        let handoff = HANDOFF.read().await;
+        let Some((run, launch)) = self.claim(id, base, trigger).await? else {
             return Ok(None);
         };
-        if let Some(definition) = definition {
-            let tasks = self.clone();
-            let run_id = run.id;
-            tokio::spawn(async move { tasks.execute(id, run_id, definition).await });
+        if launch {
+            if scheduled {
+                // A slow systemd start must not consume the minute allocated
+                // to claiming the remaining schedules. Keep the handoff guarded.
+                let tasks = self.clone();
+                let run_id = run.id;
+                tokio::spawn(async move {
+                    let _guard = handoff;
+                    if let Err(error) = tasks.launch(run_id).await {
+                        tracing::error!(run_id, ?error, "Cannot record task launch failure");
+                    }
+                });
+            } else {
+                self.launch(run.id).await?;
+            }
         }
         Ok(Some(run))
     }
 
-    // Serialize admission with edits, deletions and other launches. Only the
-    // transaction that inserts a running row receives the script to execute.
+    async fn launch(&self, run_id: i64) -> Result<()> {
+        if let Err(error) = worker::launch(run_id).await {
+            let failure = runner::Outcome {
+                status: "failed".into(),
+                exit_code: None,
+                output: format!("{error:#}"),
+            };
+            self.finish(run_id, 0, &failure).await?;
+        }
+        Ok(())
+    }
+
+    // Only the transaction that saves a new snapshot may start a worker.
     pub(super) async fn claim(
         &self,
         id: i64,
         base: &str,
         trigger: Trigger<'_>,
-    ) -> Result<Option<(Run, Option<Definition>)>> {
+    ) -> Result<Option<(Run, bool)>> {
         let _guard = system::SETTINGS_LOCK.read().await;
         let mut tx = match trigger {
             Trigger::Manual(token, _) => self.write(token).await?,
@@ -108,7 +134,7 @@ impl Tasks {
                 if let Some(key) = key
                     && let Some(run) = Run::retry(&mut tx, key, base).await?
                 {
-                    return Ok(Some((run, None)));
+                    return Ok(Some((run, false)));
                 }
                 ("manual", key)
             }
@@ -155,31 +181,15 @@ impl Tasks {
         .fetch_optional(&mut *tx)
         .await?;
         let Some(run) = run else { return Ok(None) };
+        if status == "running" {
+            sqlx::query("INSERT INTO history.task_worker(run_id, definition) VALUES (?, ?)")
+                .bind(run.id)
+                .bind(Json(&task))
+                .execute(&mut *tx)
+                .await?;
+        }
         Run::prune(&mut tx, id).await?;
         tx.commit().await?;
-        Ok(Some((run, (status == "running").then_some(task))))
-    }
-
-    async fn execute(&self, task_id: i64, run_id: i64, task: Definition) {
-        let start = Instant::now();
-        let result = runner::execute(task_id, &task)
-            .await
-            .unwrap_or_else(|error| runner::Outcome {
-                status: "failed".into(),
-                exit_code: None,
-                output: format!("任务启动失败, {error:#}"),
-            });
-        let elapsed = start.elapsed().as_millis() as i64;
-        // Retain the completed result during storage outages. Only retry the
-        // database write, never the command itself.
-        let mut delay = 1;
-        loop {
-            match self.finish(run_id, elapsed, &result).await {
-                Ok(()) => return,
-                Err(err) => tracing::error!(run_id, ?err, "Cannot record task result"),
-            }
-            tokio::time::sleep(Duration::from_secs(delay)).await;
-            delay = (delay * 2).min(30);
-        }
+        Ok(Some((run, status == "running")))
     }
 }

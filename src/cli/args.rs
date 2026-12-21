@@ -32,6 +32,11 @@ pub enum Command {
     Serve,
     #[command(hide = true)]
     ScheduledReboot,
+    #[command(hide = true)]
+    TaskWorker {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        run_id: i64,
+    },
     /// Start the service
     Start,
     /// Stop the service
@@ -88,5 +93,8 @@ mod tests {
         assert!(Cli::try_parse_from(["pug", "install", "--base-path", "/../"]).is_err());
         assert!(Cli::try_parse_from(["pug", "logs", "-f", "-n", "10"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "config", "check"]).is_ok());
+        assert!(Cli::try_parse_from(["pug", "task-worker", "17"]).is_ok());
+        assert!(Cli::try_parse_from(["pug", "task-worker", "0"]).is_err());
+        assert!(Cli::try_parse_from(["pug", "task-worker", "17", "extra"]).is_err());
     }
 }

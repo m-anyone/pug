@@ -123,14 +123,24 @@ impl Tasks {
             .ok_or(Error::Missing)
     }
 
+    // A launch timeout can race a successful exec. Only the owner of an
+    // unclaimed snapshot can publish a startup failure.
     pub(super) async fn finish(&self, id: i64, elapsed: i64, result: &Outcome) -> Result<()> {
-        sqlx::query("UPDATE history.task_run SET status=?, exit_code=?, duration_ms=?, output=? WHERE id=? AND status='running'")
-            .bind(&result.status).bind(result.exit_code).bind(elapsed).bind(&result.output).bind(id)
-            .execute(&self.db).await?;
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+        let pending = sqlx::query("DELETE FROM history.task_worker WHERE run_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if pending.rows_affected() == 1 {
+            sqlx::query("UPDATE history.task_run SET status=?, exit_code=?, duration_ms=?, output=? WHERE id=? AND status='running'")
+                .bind(&result.status).bind(result.exit_code).bind(elapsed).bind(&result.output).bind(id)
+                .execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
-    pub(super) async fn recover(&self) -> Result<()> {
+    pub(super) async fn trim_history(&self) -> Result<()> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         // Enforce the per-task limit on history imported from older versions.
         let oversized = sqlx::query_scalar::<_, i64>(
@@ -142,10 +152,6 @@ impl Tasks {
         for id in oversized {
             Run::prune(&mut tx, id).await?;
         }
-        // The single service lock guarantees that no in-process worker from
-        // the previous server can still publish a result. Never replay scripts.
-        sqlx::query("UPDATE history.task_run SET status='interrupted', output='Pug 服务重启, 执行结果未知' WHERE status='running'")
-            .execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }

@@ -63,6 +63,10 @@ pub async fn run() -> Result<()> {
             install::uninstall(purge).await?;
         }
         Command::ScheduledReboot => crate::reboot::run_due()?,
+        Command::TaskWorker { run_id } => {
+            let history = install::local::worker_history()?;
+            crate::tasks::run_worker(&history, run_id).await?;
+        }
         Command::Serve => {
             let _service = lock::service()?;
             install::check_root(Path::new(ROOT))?;

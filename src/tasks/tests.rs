@@ -1,7 +1,17 @@
 mod history;
+mod worker;
 
 use super::{dispatch::Trigger, *};
 use crate::{auth::Accounts, config, system};
+
+impl Tasks {
+    // Simulate a cold host with neither live supervisors nor script units.
+    async fn recover(&self) -> Result<()> {
+        self.trim_history().await?;
+        self.reconcile(|| async { Ok(units::ActiveUnits::default()) })
+            .await
+    }
+}
 
 fn example() -> Definition {
     Definition {
@@ -30,9 +40,13 @@ async fn admission_is_exclusive_and_uses_the_saved_revision() -> anyhow::Result<
     let claim = || tasks.claim(task.id, &task.revision, Trigger::Manual(&token, None));
     let (a, b) = tokio::join!(claim(), claim());
     let run = match (a, b) {
-        (Ok(Some((run, Some(def)))), Err(Error::Busy))
-        | (Err(Error::Busy), Ok(Some((run, Some(def))))) => {
-            assert_eq!(def, example());
+        (Ok(Some((run, true))), Err(Error::Busy)) | (Err(Error::Busy), Ok(Some((run, true)))) => {
+            let snapshot: sqlx::types::Json<Definition> =
+                sqlx::query_scalar("SELECT definition FROM history.task_worker WHERE run_id=?")
+                    .bind(run.id)
+                    .fetch_one(db.pool())
+                    .await?;
+            assert_eq!(snapshot.0, example());
             run
         }
         _ => panic!("expected exactly one worker"),
@@ -132,7 +146,7 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
         .await?;
     let manual = || tasks.claim(task.id, &task.revision, Trigger::Manual(&token, Some(key)));
     let (run, worker) = manual().await?.unwrap();
-    assert!(worker.is_some());
+    assert!(worker);
     let outcome = runner::Outcome {
         status: "success".into(),
         output: "example".into(),
@@ -140,7 +154,7 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
     };
     tasks.finish(run.id, 250, &outcome).await?;
     let (same, retry) = manual().await?.unwrap();
-    assert!(retry.is_none());
+    assert!(!retry);
     assert!(same.output.is_none());
     assert_eq!(
         (same.id, same.exit_code, same.duration_ms),
@@ -152,7 +166,7 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
     let scheduled = |time| tasks.claim(task.id, &task.revision, Trigger::Scheduled(time));
     assert!(scheduled(now - 60).await?.is_none());
     let (run, worker) = scheduled(now).await?.unwrap();
-    assert!(worker.is_some());
+    assert!(worker);
     tasks.finish(run.id, 250, &outcome).await?;
     assert!(scheduled(now).await?.is_none());
     assert_eq!(tasks.history(None).await?.len(), 2);
@@ -208,22 +222,24 @@ async fn scheduled_script_publishes_a_single_result() -> anyhow::Result<()> {
         .bind(sqlx::types::Json(task))
         .execute(db.pool())
         .await?;
-    tasks.tick().await?;
-    tokio::time::timeout(Duration::from_secs(25), async {
-        loop {
-            let history = tasks.history(Some(id)).await?;
-            assert_eq!(history.len(), 1);
-            let run = tasks.run(history[0].id).await?;
-            if run.status != "running" {
-                assert_eq!(run.trigger, "scheduled");
-                assert_eq!(run.status, "success", "{:?}", run.output);
-                assert_eq!(run.exit_code, Some(0));
-                assert_eq!(run.output.as_deref(), Some("example\n"));
-                return Ok::<_, Error>(());
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
+    // This binary is the Rust test harness. Use the real worker against the
+    // fixture history, keeping the installed CLI and production DB isolated.
+    let base = store::revision(id, 1, &zone);
+    let (claimed, _) = tasks
+        .claim(id, &base, Trigger::Scheduled(now))
+        .await?
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(25),
+        super::worker::run(&dir.path().join("test.task-runs.db"), claimed.id),
+    )
     .await??;
+    let history = tasks.history(Some(id)).await?;
+    assert_eq!(history.len(), 1);
+    let run = tasks.run(history[0].id).await?;
+    assert_eq!(run.trigger, "scheduled");
+    assert_eq!(run.status, "success", "{:?}", run.output);
+    assert_eq!(run.exit_code, Some(0));
+    assert_eq!(run.output.as_deref(), Some("example\n"));
     Ok(())
 }
