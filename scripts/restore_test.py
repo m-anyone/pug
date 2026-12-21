@@ -172,7 +172,13 @@ def check_network(probe, configured=()):
         assert d["reconnect"]["minutes"] == minutes and not d["reconnect"]["enabled"]
         assert all("password" not in profile for profile in d["saved"])
     assert all(row["name"] in radios for row in probe.request("network/history")["items"])
-    return {d["name"] for d in devices if not d["issue"]}
+    # This drill reuses the same VM. Compare persistent system settings while
+    # the live association and Pug's local reconnect policy may change.
+    return {
+        d["name"]: (d["backend"], sorted((p["id"], p["ssid"], p["autoConnect"])
+                                         for p in d["saved"]))
+        for d in devices if not d["issue"]
+    }
 
 
 def run_fixture(binary):
@@ -185,17 +191,17 @@ def run_fixture(binary):
     probe = TaskProbe(port, credentials, day)
     # Change only the host-local interval. Keep reconnection disabled throughout
     # the restore drill so the VM retains its current network connections.
-    configured = check_network(probe)
-    for name in configured:
+    profiles = check_network(probe)
+    for name in profiles:
         probe.request("network/wifi", {"name": name, "action": "reconnect",
                       "enabled": False, "minutes": 15}, expected=204)
     old_run = probe.execute()
     run(CLI, "restart")
     probe.check_local_run(old_run)
-    check_network(probe, configured)
+    assert check_network(probe, profiles) == profiles
     run(CLI, "install")
     probe.check_local_run(old_run)
-    check_network(probe, configured)
+    assert check_network(probe, profiles) == profiles
     check_isolation()
     username = run(CLI, "username")
     run(CLI, "stop")
@@ -234,7 +240,7 @@ def run_fixture(binary):
             assert probe.output != old_output
         else:
             probe.check_local_run(new_run)
-        check_network(probe)
+        assert check_network(probe) == profiles
         assert CLI.readlink() == PROGRAM / "pug"
         assert run(CLI, "username") == username
         assert (ROOT / "config.toml").read_bytes() == config
