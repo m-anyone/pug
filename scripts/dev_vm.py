@@ -54,7 +54,7 @@ def compile_remote(directory, files, task):
     # Both debug and optimized VM builds use the local development channel.
     command = (
         f'cd {directory} && export PATH="$HOME/.cargo/bin:$PATH" '
-        f'CARGO_TARGET_DIR="$HOME/{TARGET}" && unset GITHUB_ACTIONS PUG_VERSION PUG_UPDATE_PUBLIC_KEY && cargo {cargo}'
+        f'CARGO_TARGET_DIR="$HOME/{TARGET}" && unset GITHUB_ACTIONS PUG_VERSION && cargo {cargo}'
     )
     subprocess.run(ssh(command, "-n"), check=True)
 

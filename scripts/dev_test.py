@@ -33,7 +33,7 @@ class DevelopmentTests(unittest.TestCase):
         self.assertEqual(sync.kwargs["input"], b"src/main.rs")
         command = compile_step.args[0][-1]
         self.assertIn("cargo build --locked", command)
-        self.assertIn("unset GITHUB_ACTIONS PUG_VERSION PUG_UPDATE_PUBLIC_KEY", command)
+        self.assertIn("unset GITHUB_ACTIONS PUG_VERSION && cargo", command)
         self.assertNotIn("sudo", command)
 
     @patch("dev_vm.subprocess.run", side_effect=subprocess.CalledProcessError(1, "rsync"))

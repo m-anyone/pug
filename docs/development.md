@@ -90,4 +90,4 @@ make dev
 
 ## 发布
 
-双架构构建, 发布密钥和更新验证流程见[发布文档](release.md).
+双架构构建, Immutable Releases 设置和更新校验流程见[发布文档](release.md).
