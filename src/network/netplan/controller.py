@@ -19,25 +19,18 @@ def connection(request):
 def edit(plan, request):
     action = request["action"]
     if action in ("disconnect", "radio"):
-        plan.select(None)
-    elif action == "connect":
-        require(request.get("autoConnect", True) is True)
+        return None
+    if action == "connect":
         ssid = request["ssid"]
-        require(ssid not in plan.enabled and ssid not in plan.disabled, "conflict")
-        plan.enable(ssid, connection(request))
-        plan.select(ssid)
+        require(ssid not in plan.profiles, "conflict")
+        plan.add(ssid, connection(request))
         return ssid
-    else:
-        ssid = plan.find(request["id"])
-        if action == "activate":
-            plan.select(ssid)
-            return ssid
-        if action == "forget":
-            plan.forget(ssid)
-        else:
-            require(action == "autoConnect" and request.get("enabled") is True)
-            if ssid in plan.disabled:
-                plan.enable(ssid, plan.disabled[ssid])
+
+    ssid = plan.find(request["id"])
+    if action == "activate":
+        return ssid
+    require(action == "forget")
+    plan.forget(ssid)
     return None
 
 
@@ -77,29 +70,20 @@ class Runtime:
 
     def change(self, plan, request, current, switches):
         action = request["action"]
-        profile = plan.find(request["id"]) if action in ("forget", "autoConnect") else None
-        transient = plan.active_manual
+        removed = plan.find(request["id"]) if action == "forget" else None
         target = edit(plan, request)
-        changes = plan.changes()
-        if action == "autoConnect" and not changes:
-            return
-        rewrite = any(path.suffix == ".yaml" for path in changes)
+        changes = plan.changes() if action in ("connect", "forget") else {}
         started = False
 
         def apply():
             nonlocal started
-            if action == "autoConnect" and current and current != profile:
-                self.wpa.enable_fallback(profile, self.config)
-                return
             started = True
-            disconnect = action == "disconnect" or (action == "forget" and profile == current)
+            disconnect = action == "disconnect" or (removed is not None and removed == current)
             if disconnect and self.wpa.path.is_socket():
                 self.wpa.ask("DISCONNECT")
             # Remove just the obsolete runtime network. RECONFIGURE could reconnect
             # a deliberately disconnected radio or interrupt another active network.
-            removed = profile if action == "forget" else transient
-            if (target is None and removed and removed not in plan.enabled
-                    and removed != plan.active_manual and self.wpa.path.is_socket()):
+            if removed is not None and self.wpa.path.is_socket():
                 identifier = self.wpa.network_id(removed)
                 if identifier is not None:
                     self.wpa.ask("REMOVE_NETWORK " + identifier)
@@ -107,15 +91,8 @@ class Runtime:
                 for path in switches:
                     (path / "soft").write_text("0" if request["enabled"] else "1")
             if (target is not None or self.had_config != self.config.is_file()
-                    or (action == "autoConnect" and profile != current)
                     or (action == "radio" and request["enabled"])):
-                self.refresh(target, rewrite)
-            # Preserve the current association when promoting a legacy manual profile.
-            if target in plan.disabled or (action == "autoConnect" and profile == current):
-                ssid = target or profile
-                identifier = self.wpa.network_id(ssid)
-                require(identifier is not None, "conflict")
-                self.wpa.ask(f"SET_NETWORK {identifier} disabled {int(ssid in plan.disabled)}")
+                self.refresh(target, bool(changes))
 
         try:
             commit(plan, changes, apply)
@@ -144,7 +121,7 @@ def dispatch(name, request):
     if action == "status":
         return dict(name=name, backend="netplan", enabled=enabled, blocked=blocked,
                     current=current, issue=None, saved=plan.saved(ssid))
-    require(enabled or action in ("radio", "forget", "autoConnect"), "radio")
+    require(enabled or action in ("radio", "forget"), "radio")
     require(not blocked or action != "radio", "radio")
     require(action != "radio" or switches, "switch")
     runtime.change(plan, request, ssid, switches)

@@ -44,9 +44,12 @@ export function preview(device: Device, target: Dialog, form: Connection) {
   const switching = !!active && (action === 'connect' || action === 'activate');
   const warning = switching || action === 'disconnect' || action === 'radio' ||
     (action === 'forget' && (target.profile.active || active === target.profile.ssid));
+  // Netplan shares interface settings across the adapter's saved networks.
+  const clearsSettings = action === 'forget' && device.backend === 'netplan' &&
+    device.saved.length === 1 && device.saved[0].id === target.profile.id;
   const verb = { connect: '连接', activate: '连接', disconnect: '断开', radio: '关闭', forget: '忘记' }[action];
   const title = action === 'connect' && form.hidden ? '连接隐藏网络' :
     switching ? '切换 Wi-Fi?' : `${verb} Wi-Fi?`;
   const name = action === 'connect' ? form.ssid : 'profile' in target ? target.profile.ssid : active;
-  return { active, name, switching, warning, title, verb };
+  return { active, name, switching, warning, clearsSettings, title, verb };
 }

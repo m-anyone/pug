@@ -30,6 +30,23 @@ test('show the access interruption warning before every operation affecting an a
   assert.equal(preview({ ...device, current: null, saved: [] }, { action: 'connect' }, connection).warning, false);
 });
 
+test('only forgetting the last saved Netplan profile clears adapter settings', () => {
+  const netplan: Device = { ...device, backend: 'netplan' };
+  const guest = { ...profile, id: '2', ssid: 'Guest', active: false };
+  const forget = { action: 'forget', profile } as const;
+  const last = preview(netplan, forget, connection);
+  assert.equal(last.clearsSettings, true);
+  assert.equal(last.warning, true);
+  const offline = preview({ ...netplan, current: null, saved: [guest] },
+    { action: 'forget', profile: guest }, connection);
+  assert.equal(offline.clearsSettings, true);
+  assert.equal(offline.warning, false);
+  assert.equal(preview({ ...netplan, saved: [profile, guest] }, forget, connection).clearsSettings, false);
+  assert.equal(preview({ ...netplan, saved: [guest] }, forget, connection).clearsSettings, false);
+  assert.equal(preview(netplan, { action: 'activate', profile }, connection).clearsSettings, false);
+  assert.equal(preview(device, forget, connection).clearsSettings, false);
+});
+
 test('validate credentials by byte length and selected wireless backend', () => {
   const check = (fields: Partial<Connection>) => validate({ ...connection, ...fields }, 'networkManager');
   assert.deepEqual(check({ ssid: '网'.repeat(10) + 'ab' }), {});

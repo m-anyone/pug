@@ -106,32 +106,6 @@ class Supplicant:
                 return fields[0]
         return None
 
-    def enable_fallback(self, ssid, config):
-        # Loading the entire file can drop the current association. Add only the
-        # newly enabled fallback, using Netplan's own generated authentication fields.
-        if self.network_id(ssid) is not None:
-            return
-        blocks = re.findall(r"^network=\{\n(.*?)^\}", config.read_text(), re.M | re.S)
-        # Newer Netplan releases use printf-escaped SSIDs (P"...").
-        def matches(block):
-            token = block.strip().splitlines()[0]
-            if token.startswith('ssid=P"') and token.endswith('"'):
-                return unescape_ssid(token[7:-1]) == ssid
-            return token == f'ssid="{ssid}"'
-
-        block = next((b for b in blocks if matches(b)), None)
-        require(block is not None)
-        identifier = self.ask("ADD_NETWORK", False)
-        require(identifier.isdigit(), "service")
-        try:
-            for line in block.strip().splitlines():
-                key, value = line.strip().split("=", 1)
-                self.ask(f"SET_NETWORK {identifier} {key} {value}")
-            self.ask(f"ENABLE_NETWORK {identifier} no-connect")
-        except Exception:
-            self.ask("REMOVE_NETWORK " + identifier)
-            raise
-
     def activate(self, ssid):
         identifier = self.network_id(ssid)
         require(identifier is not None, "config")

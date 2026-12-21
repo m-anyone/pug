@@ -1,4 +1,4 @@
-"""Map one physical networkd device to its persistent and one-boot Wi-Fi profiles."""
+"""Map one physical networkd device to its saved Wi-Fi profiles."""
 from copy import deepcopy
 from fnmatch import fnmatchcase
 
@@ -10,16 +10,6 @@ def encode(data):
 
 def definition(name, section):
     return encode({"network": {"version": 2, "wifis": {name: section}}})
-
-
-def merge(values, extra):
-    for key, value in extra.items():
-        if isinstance(value, dict):
-            merge(values.setdefault(key, {}), value)
-        elif isinstance(value, list):
-            values.setdefault(key, []).extend(value)
-        else:
-            values[key] = value
 
 
 def profile_id(ssid):
@@ -57,12 +47,9 @@ class Plan:
         self.root = root
         self.directory = root / "etc/netplan"
         self.default = self.directory / f"90-pug-{name}.yaml"
-        self.manual = self.default.with_suffix(".manual")
-        self.session = root / f"run/netplan/99-pug-{name}.yaml"
         self.original = sources(root)
         self.fragments = {}
-        self.enabled = {}
-        self.active_manual = None
+        self.profiles = {}
         renderer = family = selected = None
         for path, data in self.original.items():
             net = parse_yaml(data).get("network", {})
@@ -74,72 +61,43 @@ class Plan:
                                 not matches_adapter(root, name, entry), "owner")
             renderer = net.get("renderer", renderer)
             family = wifis.get("renderer", family)
-            if path.name == self.session.name:
-                require(path == self.session and set(wifis) == {name}
-                        and set(net) == {"version", "wifis"}, "owner")
             if name not in wifis:
                 continue
             section = wifis[name]
-            aps = section.get("access-points", {})
-            if path == self.session:
-                require(len(aps) == 1)
-                self.active_manual = next(iter(aps))
-                continue
             # Vendor, transient and externally matched devices retain their owner.
             require(path.parent == self.directory and "match" not in section and
                     not path.is_symlink(), "owner")
             selected = section.get("renderer", selected)
             self.fragments[path.name] = section
-            self.enabled.update(aps)
-        if self.manual.exists():
-            require(not self.manual.is_symlink())
-            self.original[self.manual] = self.manual.read_bytes()
-            stored = json.loads(self.original[self.manual])
-            require(set(stored) == {"profiles", "dormant"}, "owner")
-        else:
-            stored = {"profiles": {}, "dormant": {}}
-        self.disabled = stored["profiles"]
-        # Only dormant interface sections live in the sidecar. Active Netplan wins.
-        if not self.fragments:
-            self.fragments = stored["dormant"]
-            require(all(Path(p).name == p and p.endswith(".yaml") for p in self.fragments))
-            for section in self.fragments.values():
-                selected = section.get("renderer", selected)
+            self.profiles.update(section.get("access-points", {}))
         require((selected or family or renderer or "networkd") == "networkd", "owner")
-        require(not self.enabled.keys() & self.disabled.keys(), "conflict")
-        require(self.active_manual is None or self.active_manual in self.disabled)
 
     def saved(self, current):
-        return [dict(id=profile_id(ssid), ssid=ssid, autoConnect=ssid in self.enabled,
-                     active=ssid == current) for ssid in [*self.enabled, *self.disabled]]
+        return [dict(id=profile_id(ssid), ssid=ssid, autoConnect=True,
+                     active=ssid == current) for ssid in self.profiles]
 
     def find(self, identifier):
-        for ssid in [*self.enabled, *self.disabled]:
+        for ssid in self.profiles:
             if profile_id(ssid) == identifier:
                 return ssid
         raise Failure("conflict")
 
-    def select(self, ssid):
-        self.active_manual = ssid if ssid in self.disabled else None
-
     def forget(self, ssid):
-        if self.active_manual == ssid:
-            self.active_manual = None
-        self.disabled.pop(ssid, None)
-        self.enabled.pop(ssid, None)
+        self.profiles.pop(ssid, None)
         for section in self.fragments.values():
             section.get("access-points", {}).pop(ssid, None)
 
-    def enable(self, ssid, config):
-        # Existing manual profiles stay on this host until explicitly enabled or forgotten.
-        self.disabled.pop(ssid, None)
-        if self.active_manual == ssid:
-            self.active_manual = None
+    def add(self, ssid, config):
         if not self.fragments:
-            require(self.default not in self.original, "owner")
-            self.fragments[self.default.name] = {"renderer": "networkd", "dhcp4": True,
-                                                  "optional": True}
-        self.enabled[ssid] = config
+            # Forgetting the last network can leave an empty wifis mapping in
+            # the host file. Reuse it without replacing unrelated settings.
+            if self.default in self.original:
+                net = parse_yaml(self.original[self.default]).get("network", {})
+                require(net.get("wifis") == {}, "owner")
+            self.fragments[self.default.name] = {
+                "renderer": "networkd", "dhcp4": True, "optional": True,
+            }
+        self.profiles[ssid] = config
         first = next(iter(self.fragments.values()))
         first.setdefault("access-points", {})[ssid] = config
 
@@ -148,41 +106,30 @@ class Plan:
         # Netplan validates the first fragment before later YAML overrides.
         # Keep one enabled AP there if forgetting its last entry leaves only
         # profiles defined by later files.
-        if self.enabled:
+        if self.profiles:
             first = next(iter(self.fragments.values())).setdefault("access-points", {})
             if not first:
-                ssid = next(iter(self.enabled))
+                ssid = next(iter(self.profiles))
                 for fragment in self.fragments.values():
                     fragment.get("access-points", {}).pop(ssid, None)
-                first[ssid] = self.enabled[ssid]
-        for filename, section in self.fragments.items():
+                first[ssid] = self.profiles[ssid]
+        # Remove overrides before the first fragment containing the last AP.
+        fragments = self.fragments.items()
+        for filename, section in (fragments if self.profiles else reversed(fragments)):
             path = self.directory / filename
             data = self.original.get(path)
             if data is None:
                 require(not any(p.name == filename for p in self.original), "owner")
-                if self.enabled:
+                if self.profiles:
                     result[path] = definition(self.name, section)
                 continue
             wifis = parse_yaml(data)["network"]["wifis"]
             previous = deepcopy(wifis)
-            if self.enabled:
+            if self.profiles:
                 wifis[self.name] = section
             else:
                 wifis.pop(self.name, None)
             if wifis != previous:
                 result[path] = edit_wifis(data, wifis, self.name)
 
-        # networkd requires at least one access point. Keep static addresses etc.
-        # in a root-only host file while all networks are manual or forgotten.
-        dormant = self.fragments if not self.enabled else {}
-        result[self.manual] = encode({"profiles": self.disabled, "dormant": dormant}) \
-            if self.disabled or dormant else None
-        result[self.session] = None
-        if self.active_manual is not None:
-            section = {}
-            if not self.enabled:
-                for fragment in self.fragments.values():
-                    merge(section, fragment)
-            section["access-points"] = {self.active_manual: self.disabled[self.active_manual]}
-            result[self.session] = definition(self.name, section)
-        return {p: data for p, data in result.items() if self.original.get(p) != data}
+        return result

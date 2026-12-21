@@ -47,24 +47,16 @@ class Profiles(unittest.TestCase):
         commit(plan, plan.changes(), lambda: None)
         return self.read()
 
-    def legacy_profile(self, ssid):
-        # Seed a file written by a previous version on this host.
-        replace_file(self.read().manual, encode({
-            "profiles": {ssid: {"password": "example-key"}},
-            "dormant": {self.file.name: {"addresses": ["192.0.2.5/24"]}},
-        }))
-        return self.read()
-
     def test_restore_wifi_and_start_fresh(self):
         plan = self.update(**self.request)
         self.assertEqual(plan.saved(None), [dict(id=profile_id("guest"), ssid="guest",
                                                  autoConnect=True, active=False)])
         self.assertNotIn("example-key", str(plan.saved("guest")))
         self.assertEqual(plan.default.stat().st_mode & 0o777, 0o600)
-        self.assertTrue(plan.enabled["guest"]["hidden"])
-        self.assertFalse(plan.manual.exists() or plan.session.exists())
+        self.assertTrue(plan.profiles["guest"]["hidden"])
+        self.assertFalse(plan.default.with_suffix(".manual").exists())
         plan = self.update("disconnect")
-        self.assertEqual(plan.enabled["guest"]["password"], "example-key")
+        self.assertEqual(plan.profiles["guest"]["password"], "example-key")
         plan = self.update("forget", id=profile_id("guest"))
         self.assertFalse(plan.saved(None))
         self.assertNotIn(b"example-key", b"".join(plan.original.values()))
@@ -75,32 +67,71 @@ class Profiles(unittest.TestCase):
         self.assertEqual(Plan("wlan2", target).saved("target")[0]["ssid"], "target")
         self.assertFalse(Plan(self.name, target).saved(None))
 
-    def test_reject_disable_before_publishing_any_file(self):
+    def test_only_saved_networks_in_netplan_yaml_are_managed(self):
         static = {"addresses": ["192.0.2.5/24"], "access-points": {"on": {"password": "12345678"}}}
         original = definition(self.name, static)
         replace_file(self.file, original)
-        for request in (dict(self.request, autoConnect=False),
-                        dict(action="autoConnect", id=profile_id("on"), enabled=False)):
-            plan = self.read()
-            with self.assertRaisesRegex(Failure, "config"):
-                Runtime.__new__(Runtime).change(plan, request, "on", [])
-            self.assertEqual(plan.changes(), {})
-            self.assertEqual(self.file.read_bytes(), original)
-            self.assertFalse(plan.manual.exists() or plan.session.exists())
-            self.assertTrue(self.read().saved("on")[0]["autoConnect"])
+        # The active profile comes from Netplan even if an unrelated file is present.
+        other = self.read().default.with_suffix(".manual")
+        replace_file(other, b"unrelated")
+        self.assertTrue(self.read().saved("on")[0]["autoConnect"])
+        self.update("forget", id=profile_id("on"))
+        self.assertFalse(self.read().saved(None))
+        self.assertEqual(other.read_bytes(), b"unrelated")
 
-    def test_static_configuration_across_files(self):
-        static = {"addresses": ["192.0.2.5/24"], "access-points": {"on": {"password": "12345678"}}}
+    def test_forget_last_profile_resets_shared_settings_across_files(self):
+        static = {"addresses": ["192.0.2.5/24"], "access-points": {"on": {"password": "12345678"}},
+                  "nameservers": {"addresses": ["192.0.2.1"]}}
         replace_file(self.file, definition(self.name, static))
         extra = self.file.with_name("80-extra.yaml")
         replace_file(extra, definition(self.name, {"mtu": 1400, "access-points": {"001": {}}}))
-        self.update("forget", id=profile_id("on"))
-        self.update("forget", id=profile_id("001"))
-        restored = self.update("connect", ssid="on", security="wpa", password="12345678", hidden=False)
-        self.assertEqual(restored.enabled, static["access-points"])
-        self.assertEqual(restored.fragments[self.file.name]["addresses"], static["addresses"])
-        self.assertEqual(str(restored.fragments[extra.name]["mtu"]), "1400")
+        # While a network remains, its address, DNS and MTU are still in use.
+        remaining = self.update("forget", id=profile_id("on"))
+        self.assertEqual(remaining.profiles, {"001": {}})
+        self.assertEqual(remaining.fragments[self.file.name]["addresses"], static["addresses"])
+        self.assertEqual(remaining.fragments[self.file.name]["nameservers"], static["nameservers"])
+        self.assertEqual(str(remaining.fragments[extra.name]["mtu"]), "1400")
+        self.assertNotIn(b"12345678", b"".join(remaining.original.values()))
+
+        edit(remaining, dict(action="forget", id=profile_id("001")))
+        changes = remaining.changes()
+        self.assertEqual(list(changes), [extra, self.file])
+        commit(remaining, changes, lambda: None)
+        cleared = self.read()
+        self.assertFalse(cleared.saved(None) or cleared.fragments)
+        self.assertFalse(cleared.default.with_suffix(".manual").exists())
+        self.assertNotIn(b"192.0.2.", b"".join(cleared.original.values()))
+        fresh = self.update(**self.request)
+        self.assertEqual(list(fresh.fragments), [fresh.default.name])
+        section = fresh.fragments[fresh.default.name]
+        self.assertEqual(str(section["dhcp4"]).lower(), "true")
+        self.assertTrue({"addresses", "nameservers", "mtu"}.isdisjoint(section))
         self.assertEqual(self.read().changes(), {})
+
+    def test_forget_and_rejoin_in_the_default_file(self):
+        default = self.read().default
+        replace_file(default, definition(self.name, {"addresses": ["192.0.2.5/24"],
+                                                     "access-points": {"guest": {}}}))
+        for _ in range(2):
+            plan = self.update("forget", id=profile_id("guest"))
+            self.assertFalse(plan.fragments)
+            self.assertFalse(plan.default.with_suffix(".manual").exists())
+            self.assertEqual(set(plan.original), {default})
+            plan = self.update(**self.request)
+            section = plan.fragments[default.name]
+            self.assertEqual(str(section["dhcp4"]).lower(), "true")
+            self.assertNotIn("addresses", section)
+            self.assertEqual(plan.profiles["guest"]["password"], "example-key")
+
+    def test_failed_forget_restores_network_and_address(self):
+        original = definition(self.name, {"addresses": ["192.0.2.5/24"],
+                                          "access-points": {"home": {"password": "test-key"}}})
+        replace_file(self.file, original)
+        plan = self.read()
+        edit(plan, dict(action="forget", id=profile_id("home")))
+        with self.assertRaisesRegex(Failure, "service"):
+            commit(plan, plan.changes(), lambda: require(False, "service"))
+        self.assertEqual(self.read().original, {self.file: original})
 
     def test_rollback_and_external_edits(self):
         original = definition(self.name, {"dhcp4": True, "access-points": {"home": {}}})
@@ -131,7 +162,7 @@ network:
 """
         replace_file(self.file, original)
         plan = self.update(**self.request)
-        self.assertEqual(plan.enabled["001"]["password"], "01234567")
+        self.assertEqual(plan.profiles["001"]["password"], "01234567")
         self.assertTrue(self.file.read_bytes().endswith(b"  ethernets:\n    eth0:\n      dhcp4: true\n"))
         self.assertFalse(self.update("forget", id=profile_id("guest")).changes())
 
@@ -143,62 +174,30 @@ network:
         self.assertEqual(result[0]["ssid"], "Cafe A")
         self.assertEqual(result[0]["signal"], 70)
 
-    def test_connected_fallback_changes_are_scoped(self):
-        path = self.root / "wpa-wlan0.conf"
-        path.write_text('network={\n  ssid="home"\n  psk="other-key"\n}\n'
-                        'network={\n  ssid=P"office\\x20A"\n  psk="test-key"\n}\n')
-        queries = []
-
-        def request(query, check=True):
-            queries.append(query)
-            return "5" if query == "ADD_NETWORK" else "OK"
-
-        device = Supplicant("wlan0")
-        device.ask = request
-        device.enable_fallback("office A", path)
-        self.assertEqual(queries, ["LIST_NETWORKS", "ADD_NETWORK",
-                                   'SET_NETWORK 5 ssid P"office\\x20A"', 'SET_NETWORK 5 psk "test-key"',
-                                   "ENABLE_NETWORK 5 no-connect"])
-
-    def test_enable_legacy_profile_keeps_current_association(self):
-        legacy = self.legacy_profile("guest")
-        self.assertFalse(legacy.saved(None)[0]["autoConnect"])
-        self.assertEqual(legacy.manual.stat().st_mode & 0o777, 0o600)
-        plan = self.update("activate", id=profile_id("guest"))
-        self.assertTrue(plan.session.exists())
-        # A reboot drops the one-boot file; the saved profile is still available.
-        plan.session.unlink()
-        self.assertFalse(self.read().enabled)
-        plan = self.update("activate", id=profile_id("guest"))
+    def test_forget_only_removes_target_from_running_supplicant(self):
+        self.update(**self.request)
+        plan = self.update("connect", ssid="other", security="open", hidden=False)
         runtime = Runtime.__new__(Runtime)
         runtime.had_config = True
         runtime.config = Mock()
         runtime.config.is_file.return_value = True
         runtime.wpa = Mock()
         runtime.wpa.network_id.return_value = "3"
-        request = dict(action="autoConnect", id=profile_id("guest"), enabled=True)
-        runtime.change(plan, request, "guest", [])
-        runtime.wpa.ask.assert_called_once_with("SET_NETWORK 3 disabled 0")
+        runtime.change(plan, dict(action="forget", id=profile_id("guest")), "other", [])
+        runtime.wpa.network_id.assert_called_once_with("guest")
+        runtime.wpa.ask.assert_called_once_with("REMOVE_NETWORK 3")
         runtime.wpa.reset_mock()
-        plan = self.read()
-        self.assertTrue(plan.saved("guest")[0]["autoConnect"])
-        self.assertEqual(plan.enabled["guest"]["password"], "example-key")
-        self.assertEqual(plan.fragments[self.file.name]["addresses"], ["192.0.2.5/24"])
-        self.assertFalse(plan.manual.exists() or plan.session.exists())
-        runtime.change(plan, request, "guest", [])
-        runtime.wpa.ask.assert_not_called()
-        runtime.change(plan, dict(action="disconnect"), "guest", [])
+        runtime.change(self.read(), dict(action="disconnect"), "other", [])
         runtime.wpa.ask.assert_called_once_with("DISCONNECT")
+        self.assertEqual(self.read().profiles, {"other": {}})
 
-    def test_existing_manual_profile_and_adapter_boundaries(self):
+    def test_forget_preserves_other_adapters_and_respects_ownership(self):
         target = self.file.with_name("80-second.yaml")
         replace_file(target, definition("wlan1", {"access-points": {"office": {}}}))
         original = target.read_bytes()
-        self.legacy_profile("手动")
-        manual = self.update("activate", id=profile_id("手动"))
-        self.assertEqual(manual.active_manual, "手动")
+        self.update(**self.request)
+        self.assertFalse(self.update("forget", id=profile_id("guest")).saved(None))
         self.assertEqual(target.read_bytes(), original)
-        self.assertFalse(self.update("forget", id=profile_id("手动")).saved(None))
         self.assertEqual(Plan("wlan1", self.root).saved(None)[0]["ssid"], "office")
         with self.assertRaisesRegex(Failure, "device"):
             Plan("../other", self.root)

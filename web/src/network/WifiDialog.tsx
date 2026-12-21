@@ -22,7 +22,7 @@ export function WifiDialog({ device, target, disabled, pending, error, submit, c
   const [submitted, setSubmitted] = useState(false);
   const errors = submitted ? validate(form, device.backend) : {};
   const { action } = target;
-  const { active, name, switching, warning, title, verb } = preview(device, target, form);
+  const { active, name, switching, warning, clearsSettings, title, verb } = preview(device, target, form);
 
   function confirm(event: FormEvent) {
     event.preventDefault();
@@ -52,6 +52,12 @@ export function WifiDialog({ device, target, disabled, pending, error, submit, c
               </>}
           </Text>
           {action === 'forget' && <Text size="sm">主机将删除此网络的连接配置和密码.</Text>}
+          {clearsSettings && (
+            <Text size="sm">
+              这是该网卡最后一个已保存的网络. 忘记后还会清除该网卡的静态 IP 等配置.
+              下次在 Pug 新建连接时, 默认通过 DHCP 获取 IP 地址.
+            </Text>
+          )}
           {action === 'connect' && <>
             {form.hidden && <>
               <TextInput label="网络名称 (SSID)" required withAsterisk={false} value={form.ssid} data-autofocus

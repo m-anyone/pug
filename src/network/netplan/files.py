@@ -68,7 +68,7 @@ def edit_wifis(data, wifis, name):
     for key in ("network", "wifis"):
         node = next(value for k, value in node.value if k.value == key)
     # Ordinary additions and removals only need to update access-points.
-    # When the final network is toggled, the containing mapping changes too.
+    # Adding or forgetting the last profile also changes the containing mapping.
     for key in (name, "access-points"):
         child = next((v for k, v in node.value if k.value == key), None)
         if key not in wifis or child is None:
@@ -97,7 +97,7 @@ def generator():
 
 def validate(plan, tmp):
     command(generator(), "--root-dir", tmp, reason="config")
-    if plan.enabled or plan.active_manual is not None:
+    if plan.profiles:
         conf = Path(tmp) / f"run/netplan/wpa-{plan.name}.conf"
         require(conf.is_file() and "ctrl_interface=/run/wpa_supplicant" in
                 conf.read_text().splitlines(), "control")
@@ -110,12 +110,9 @@ def commit(plan, changes, activate):
     # before publishing any changes. Suppress generator diagnostics containing secrets.
     with tempfile.TemporaryDirectory(dir=plan.root / "run") as tmp:
         for path, data in {**plan.original, **changes}.items():
-            if data is not None and path.suffix == ".yaml":
-                replace_file(Path(tmp) / path.relative_to(plan.root), data)
+            replace_file(Path(tmp) / path.relative_to(plan.root), data)
         validate(plan, tmp)
     original = sources(plan.root)
-    if plan.manual.exists():
-        original[plan.manual] = plan.manual.read_bytes()
     require(original == plan.original, "conflict")
     previous = {}
     try:
@@ -123,8 +120,7 @@ def commit(plan, changes, activate):
             require(not path.is_symlink())
             replace_file(path, data)
             previous[path] = original.get(path)
-        if any(p.suffix == ".yaml" for p in changes):
-            command("netplan", "generate", reason="config")
+        command("netplan", "generate", reason="config")
         return activate()
     except Exception:
         # Restore the boot configuration on a rejected password or apply failure.
