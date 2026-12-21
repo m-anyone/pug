@@ -144,7 +144,7 @@ pub async fn serve(config: Config, db: Accounts) -> anyhow::Result<()> {
     let app = router(&config, db.clone())?;
     crate::tasks::Tasks::new(db.pool(), &config.tasks)
         .start()
-        .await?;
+        .await;
     tracing::info!(version=VERSION, address=%listener.local_addr()?, base_path=config.http.base_path.as_str(), "Starting Pug");
     axum::serve(
         listener,

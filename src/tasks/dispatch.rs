@@ -16,8 +16,8 @@ pub(super) enum Trigger<'a> {
 }
 
 impl Tasks {
-    pub(crate) async fn start(&self) -> Result<()> {
-        self.start_recovery().await?;
+    pub(crate) async fn start(&self) {
+        self.start_recovery().await;
         let tasks = self.clone();
         tokio::spawn(async move {
             // Re-anchor each tick to the host wall clock. After a suspension
@@ -30,7 +30,6 @@ impl Tasks {
                 }
             }
         });
-        Ok(())
     }
 
     pub(super) async fn tick(&self) -> Result<()> {

@@ -1,5 +1,4 @@
-//! The attached history database is local to this host. Qualify every query
-//! because main.task_run also exists for compatibility with older versions.
+//! Task runs and output live in the attached history database on this host.
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -135,22 +134,6 @@ impl Tasks {
             sqlx::query("UPDATE history.task_run SET status=?, exit_code=?, duration_ms=?, output=? WHERE id=? AND status='running'")
                 .bind(&result.status).bind(result.exit_code).bind(elapsed).bind(&result.output).bind(id)
                 .execute(&mut *tx).await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub(super) async fn trim_history(&self) -> Result<()> {
-        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
-        // Enforce the per-task limit on history imported from older versions.
-        let oversized = sqlx::query_scalar::<_, i64>(
-            "SELECT task_id FROM history.task_run GROUP BY task_id HAVING COUNT(*) > ?",
-        )
-        .bind(PER_TASK)
-        .fetch_all(&mut *tx)
-        .await?;
-        for id in oversized {
-            Run::prune(&mut tx, id).await?;
         }
         tx.commit().await?;
         Ok(())

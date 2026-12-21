@@ -110,15 +110,13 @@ async fn apply(changes: &mut Changes, program: Program, initial: Option<String>)
                 "Restoring {ROOT}. Enabled schedules will use the system timezone ({}).",
                 crate::system::local_timezone()
             );
-            // A legacy service or CLI link identifies an in-place upgrade.
-            // Its local run history is still relevant on this host.
-            Accounts::restore(Path::new(DATABASE), program.absent()).await?;
+            Accounts::restore(Path::new(DATABASE)).await?;
         }
         None
     };
     if program.absent() {
-        // A fresh restore or reinstall starts with this host's own sessions
-        // and task history. In-place upgrades keep their local databases.
+        // A fresh restore or reinstall starts with empty local databases.
+        // Repairs preserve the host's sessions and task history.
         crate::tasks::ensure_idle().await?;
         local::purge()?;
         changes.new_local_databases();

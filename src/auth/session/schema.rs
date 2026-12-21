@@ -1,4 +1,4 @@
-//! Upgrade and reconcile host-local sessions before serving requests.
+//! Reconcile host-local sessions with the current administrator before serving requests.
 use anyhow::Result;
 use sqlx::{Connection, SqliteConnection};
 
@@ -20,25 +20,13 @@ pub(crate) async fn initialize(db: &mut SqliteConnection) -> Result<()> {
              token_hash BLOB PRIMARY KEY NOT NULL,
              expires INTEGER NOT NULL,
              admin_revision INTEGER NOT NULL,
-             account_fingerprint BLOB
+             account_fingerprint BLOB NOT NULL
          );
          CREATE INDEX IF NOT EXISTS sessions.session_expires ON session(expires);",
     )
     .execute(&mut *tx)
     .await?;
-    let has_fingerprint: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('session', 'sessions')
-                       WHERE name = 'account_fingerprint')",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if !has_fingerprint {
-        // NULL marks sessions issued by older binaries, including after rollback.
-        sqlx::query("ALTER TABLE sessions.session ADD COLUMN account_fingerprint BLOB")
-            .execute(&mut *tx)
-            .await?;
-    }
-
+    // Restoring a different main database must permanently revoke stale tokens.
     if let Some((revision, fingerprint)) = super::current_account(&mut tx).await? {
         prune(&mut tx, revision, &fingerprint).await?;
     } else {
@@ -55,10 +43,9 @@ pub(super) async fn prune(
     revision: i64,
     fingerprint: &[u8],
 ) -> Result<()> {
-    // IS NOT also removes legacy rows with an unknown fingerprint.
     sqlx::query(
         "DELETE FROM sessions.session
-         WHERE expires <= unixepoch() OR admin_revision <> ? OR account_fingerprint IS NOT ?",
+         WHERE expires <= unixepoch() OR admin_revision <> ? OR account_fingerprint <> ?",
     )
     .bind(revision)
     .bind(fingerprint)

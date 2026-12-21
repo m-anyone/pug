@@ -165,30 +165,22 @@ pub(super) fn revision(id: i64, version: i64, zone: &str) -> String {
     format!("{id}-{version}-{zone}")
 }
 
-// Uninstall can encounter a database from a version predating scheduled tasks.
-// Leave retained scripts available for manual review on the next install.
+// Disable schedules on uninstall while retaining the scripts for review.
 pub(crate) async fn disarm(db: &sqlx::SqlitePool) -> anyhow::Result<()> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='task')",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if exists {
-        for mut row in sqlx::query_as::<_, Record>("SELECT * FROM task")
-            .fetch_all(&mut *tx)
-            .await?
-        {
-            if row.definition.plans.iter().any(|p| p.enabled) {
-                for plan in &mut row.definition.plans {
-                    plan.enabled = false
-                }
-                sqlx::query("UPDATE task SET definition=?, version=version+1 WHERE id=?")
-                    .bind(Json(&row.definition))
-                    .bind(row.id)
-                    .execute(&mut *tx)
-                    .await?;
+    for mut row in sqlx::query_as::<_, Record>("SELECT * FROM task")
+        .fetch_all(&mut *tx)
+        .await?
+    {
+        if row.definition.plans.iter().any(|p| p.enabled) {
+            for plan in &mut row.definition.plans {
+                plan.enabled = false;
             }
+            sqlx::query("UPDATE task SET definition=?, version=version+1 WHERE id=?")
+                .bind(Json(&row.definition))
+                .bind(row.id)
+                .execute(&mut *tx)
+                .await?;
         }
     }
     tx.commit().await?;

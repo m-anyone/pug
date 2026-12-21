@@ -1,5 +1,5 @@
 //! A missing panel process says nothing about a worker or its script.
-//! Reconcile only with a successful systemd snapshot, including legacy units.
+//! Reconcile only after checking both units in a single systemd snapshot.
 use std::{future::Future, time::Duration};
 
 use tokio::sync::RwLock;
@@ -11,8 +11,7 @@ use super::{Result, Tasks, units::ActiveUnits};
 pub(super) static HANDOFF: RwLock<()> = RwLock::const_new(());
 
 impl Tasks {
-    pub(super) async fn start_recovery(&self) -> Result<()> {
-        self.trim_history().await?;
+    pub(super) async fn start_recovery(&self) {
         self.check_workers().await;
         let tasks = self.clone();
         tokio::spawn(async move {
@@ -21,7 +20,6 @@ impl Tasks {
                 tasks.check_workers().await;
             }
         });
-        Ok(())
     }
 
     async fn check_workers(&self) {

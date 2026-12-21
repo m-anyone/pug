@@ -107,7 +107,7 @@ async fn failed_task_deletion_rolls_back_history_cleanup() -> anyhow::Result<()>
 }
 
 #[tokio::test]
-async fn restart_trims_history_and_keeps_deleted_runs_absent() -> anyhow::Result<()> {
+async fn restart_preserves_history_and_keeps_deleted_runs_absent() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("pug.db");
     let db = Accounts::open(&file, true).await?;
@@ -119,8 +119,8 @@ async fn restart_trims_history_and_keeps_deleted_runs_absent() -> anyhow::Result
     let task = tasks.save(&token, None, example(), &zone, None).await?;
     let other = tasks.save(&token, None, example(), &zone, None).await?;
     let deleted = tasks.save(&token, None, example(), &zone, None).await?;
-    let latest = seed_runs(&tasks, task.id, 101, "success").await?;
-    let second = seed_runs(&tasks, other.id, 350, "success").await?;
+    let latest = seed_runs(&tasks, task.id, 100, "success").await?;
+    let second = seed_runs(&tasks, other.id, 100, "success").await?;
     let removed = seed_runs(&tasks, deleted.id, 100, "failed").await?;
     tasks.delete(&token, deleted.id, &deleted.revision).await?;
     assert!(tasks.history(Some(deleted.id)).await?.is_empty());
@@ -217,14 +217,18 @@ async fn restore_keeps_task_definitions_and_starts_a_new_history() -> anyhow::Re
         originals.push((run.id, status, output));
     }
     // Back up only the portable database while the source still has a running job.
-    let portable_count = || sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM main.task_run");
+    let portable_count = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM main.sqlite_schema WHERE name IN ('task_run','task_worker')",
+        )
+    };
     assert_eq!(portable_count().fetch_one(db.pool()).await?, 0);
     sqlx::query("VACUUM main INTO ?")
         .bind(target.to_str().unwrap())
         .execute(db.pool())
         .await?;
 
-    Accounts::restore(&target, true).await?;
+    Accounts::restore(&target).await?;
     let copy = Accounts::open(&target, true).await?;
     let restored = Tasks::new(copy.pool(), &config);
     restored.recover().await?;
@@ -287,7 +291,7 @@ async fn restore_manual_tasks_wait_for_an_explicit_run() -> anyhow::Result<()> {
     let target = other_host.path().join("pug.db");
     Accounts::prepare_backup(&path).await?;
     std::fs::copy(&path, &target)?;
-    Accounts::restore(&target, true).await?;
+    Accounts::restore(&target).await?;
     let db = Accounts::open(&target, true).await?;
     let token = db.login(&name, password).await?.unwrap();
     let restored = Tasks::new(db.pool(), &config);

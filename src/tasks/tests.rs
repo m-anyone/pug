@@ -7,7 +7,6 @@ use crate::{auth::Accounts, config, system};
 impl Tasks {
     // Simulate a cold host with neither live supervisors nor script units.
     async fn recover(&self) -> Result<()> {
-        self.trim_history().await?;
         self.reconcile(|| async { Ok(units::ActiveUnits::default()) })
             .await
     }

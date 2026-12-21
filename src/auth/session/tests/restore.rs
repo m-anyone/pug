@@ -1,6 +1,5 @@
 use super::*;
 use crate::auth::ChangeResult;
-use sqlx::{Connection, sqlite::SqliteConnectOptions};
 use std::fs;
 
 async fn assert_removed_at_startup(db: &Accounts, token: &str) -> Result<()> {
@@ -103,58 +102,5 @@ async fn restoring_the_previous_account_keeps_web_and_cli_revocations() -> Resul
         assert_removed_at_startup(&restored, &token).await?;
         restored.close().await;
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn restore_upgrades_local_sessions_without_fingerprints_once() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("pug.db");
-    let db = Accounts::portable(&path, true).await?;
-    let (name, password) = db.initialize().await?.unwrap();
-    db.close().await;
-
-    // Recreate the previous host schema with a live token at the right revision.
-    let options = SqliteConnectOptions::new()
-        .filename(path.with_extension("sessions.db"))
-        .create_if_missing(true);
-    let mut legacy = SqliteConnection::connect_with(&options).await?;
-    sqlx::raw_sql(
-        "CREATE TABLE session (
-             token_hash BLOB PRIMARY KEY NOT NULL,
-             expires INTEGER NOT NULL,
-             admin_revision INTEGER NOT NULL
-         );
-         CREATE INDEX session_expires ON session(expires);",
-    )
-    .execute(&mut legacy)
-    .await?;
-    let old = "b".repeat(64);
-    sqlx::query("INSERT INTO session VALUES (?, unixepoch() + 3600, 0)")
-        .bind(digest(&old))
-        .execute(&mut legacy)
-        .await?;
-    legacy.close().await?;
-
-    let db = Accounts::open(&path, true).await?;
-    assert_removed_at_startup(&db, &old).await?;
-    let current = db.login(&name, password).await?.unwrap();
-    // A rolled-back binary can issue another session using its old column list.
-    sqlx::query(
-        "INSERT INTO sessions.session (token_hash, expires, admin_revision)
-         VALUES (?, unixepoch() + 3600, 0)",
-    )
-    .bind(digest(&old))
-    .execute(db.pool())
-    .await?;
-    db.close().await;
-    let db = Accounts::open(&path, true).await?;
-    assert_eq!(
-        sqlx::query_scalar::<_, Vec<u8>>("SELECT token_hash FROM sessions.session")
-            .fetch_all(db.pool())
-            .await?,
-        [digest(&current)]
-    );
-    assert_eq!(db.session(&current).await?, Some(name));
     Ok(())
 }

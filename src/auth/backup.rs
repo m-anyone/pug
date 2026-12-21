@@ -31,12 +31,6 @@ impl Accounts {
     }
 }
 
-pub(super) async fn compact(db: &mut SqliteConnection) -> Result<()> {
-    // Rebuild the file to remove legacy transcripts and session bytes.
-    sqlx::query("VACUUM main").execute(&mut *db).await?;
-    checkpoint(db).await
-}
-
 async fn checkpoint(db: &mut SqliteConnection) -> Result<()> {
     // A busy checkpoint can return a successful SQL result with a nonzero
     // status. Leave the WAL intact for SQLite to recover on the next attempt.

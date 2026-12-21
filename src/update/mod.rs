@@ -133,7 +133,7 @@ pub async fn rollback(http: &Http) -> Result<()> {
     let version = switch::previous(&backup)?;
     ensure!(version != VERSION, "Pug {version} is already installed");
     if confirm(&version)? {
-        // Older panels may mark all running rows interrupted on startup.
+        // Keep the worker set idle through the entire rollback.
         let _pause = crate::cli::lock::pause_launches()?;
         crate::tasks::ensure_idle().await?;
         apply(root, http, &version, None).await?;

@@ -94,7 +94,7 @@ impl Accounts {
         let row: Option<(String, String, Vec<u8>)> = sqlx::query_as(
             "SELECT a.username, a.password_hash, s.account_fingerprint FROM sessions.session s
              JOIN main.administrator a ON a.id = 1 AND a.revision = s.admin_revision
-             WHERE s.token_hash = ? AND s.expires > unixepoch() AND s.account_fingerprint IS NOT NULL",
+             WHERE s.token_hash = ? AND s.expires > unixepoch()",
         )
         .bind(digest(token))
         .fetch_optional(conn)

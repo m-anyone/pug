@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(sessions.metadata()?.mode() & 0o777, 0o600);
         assert_eq!(history.metadata()?.mode() & 0o777, 0o600);
         assert_eq!(fs::read_dir(&dir)?.count(), 3); // marker and two databases
-        // A host upgraded from a version with only the run database.
+        // Repair a missing session file while preserving this host's runs.
         fs::write(&history, b"runs")?;
         fs::remove_file(&sessions)?;
         prepare_in(&dir)?;

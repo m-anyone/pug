@@ -45,29 +45,17 @@ async fn restore_busy_checkpoint_reports_failure_then_keeps_the_latest_commit() 
 }
 
 #[tokio::test]
-async fn restore_recovers_a_wal_and_scrubs_deleted_legacy_tokens() -> Result<()> {
+async fn restore_recovers_a_committed_task_from_the_wal() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let active = tmp.path().join("active.db");
     let backup = tmp.path().join("pug.db");
     let db = Accounts::portable(&active, true).await?;
     let mut conn = db.pool().acquire().await?;
-    let marker = b"previously-deleted-session-key";
-    sqlx::query("PRAGMA secure_delete=OFF")
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("INSERT INTO main.session VALUES (?, 123)")
-        .bind(marker.as_slice())
-        .execute(&mut *conn)
-        .await?;
     checkpoint(&mut conn).await?;
-    sqlx::query("DELETE FROM main.session")
-        .execute(&mut *conn)
-        .await?;
     sqlx::query("INSERT INTO task (definition) VALUES ('{}')")
         .execute(&mut *conn)
         .await?;
-    // Simulate a stopped service with no final checkpoint. There is a
-    // committed task only in WAL and a deleted token in the old main file.
+    // Simulate a crash before SQLite checkpoints the committed task.
     fs::copy(&active, &backup)?;
     fs::copy(
         active.with_extension("db-wal"),
@@ -75,16 +63,10 @@ async fn restore_recovers_a_wal_and_scrubs_deleted_legacy_tokens() -> Result<()>
     )?;
     drop(conn);
     db.close().await;
-    let contains_marker = || -> Result<bool> {
-        Ok(fs::read(&backup)?
-            .windows(marker.len())
-            .any(|s| s == marker))
-    };
-    assert!(contains_marker()?);
+    assert!(backup.with_extension("db-wal").metadata()?.len() > 0);
     Accounts::prepare_backup(&backup).await?;
     assert!(!backup.with_extension("db-wal").exists());
-    let server = Accounts::open(&backup, true).await?;
-    assert!(!contains_marker()?);
+    let server = Accounts::portable(&backup, false).await?;
     let tasks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task")
         .fetch_one(server.pool())
         .await?;

@@ -24,6 +24,24 @@ fn task(code: &str, enabled: bool) -> Definition {
     }
 }
 
+// Audit the portable schema on both hosts, independently of attached databases.
+async fn check_portable_tables(db: &Accounts) -> Result<()> {
+    let tables: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY name")
+            .fetch_all(db.pool())
+            .await?;
+    assert_eq!(
+        tables,
+        [
+            "_sqlx_migrations",
+            "administrator",
+            "sqlite_sequence",
+            "task"
+        ]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     let source = tempfile::tempdir()?;
@@ -72,29 +90,16 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
         .await?;
     tasks.delete(&token, removed.id, &removed.revision).await?;
 
-    // Every table in the portable file must have an explicit restore policy.
-    // The original session and run tables exist only for rollback compatibility.
-    let tables: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY name")
-            .fetch_all(db.pool())
-            .await?;
-    assert_eq!(
-        tables,
-        [
-            "_sqlx_migrations",
-            "administrator",
-            "session",
-            "sqlite_sequence",
-            "task",
-            "task_run"
-        ]
-    );
-    let local_rows: i64 = sqlx::query_scalar(
-        "SELECT (SELECT count(*) FROM main.session) + (SELECT count(*) FROM main.task_run)",
+    sqlx::query(
+        "INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,output)
+         VALUES(?, 'backup', 'root', ?, 'manual', 60, 'success', 'source-only output')",
     )
-    .fetch_one(db.pool())
+    .bind(saved.id)
+    .bind(&saved.revision)
+    .execute(db.pool())
     .await?;
-    assert_eq!(local_rows, 0);
+    assert_eq!(tasks.history(None).await?.len(), 1);
+    check_portable_tables(&db).await?;
     db.close().await;
     Accounts::prepare_backup(&root.join("data/pug.db")).await?;
     // Audit exactly what a whole-directory backup carries, including hidden
@@ -111,7 +116,9 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     assert_eq!(files(&root.join("data"))?, ["pug.db", "reboot.json"]);
     let digest = Sha256::digest(token.as_bytes());
     let bytes = fs::read(root.join("data/pug.db"))?;
-    assert!(!bytes.windows(digest.len()).any(|b| b == &digest[..]));
+    for secret in [&digest[..], b"source-only output"] {
+        assert!(!bytes.windows(secret.len()).any(|b| b == secret));
+    }
     let target = tempfile::tempdir()?;
     let dest = target.path();
     assert!(fresh(dest)?);
@@ -134,7 +141,7 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     assert_eq!(plans, reboot);
 
     let file = dest.join("data/pug.db");
-    Accounts::restore(&file, true).await?;
+    Accounts::restore(&file).await?;
     let other_host = tempfile::tempdir()?;
     let restored = Accounts::with_local(
         &file,
@@ -142,6 +149,7 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
         &other_host.path().join("sessions.db"),
     )
     .await?;
+    check_portable_tables(&restored).await?;
     assert_eq!(restored.session(&token).await?, None);
     assert_eq!(restored.username().await?, "operator");
     assert!(restored.login("operator", password).await?.is_some());

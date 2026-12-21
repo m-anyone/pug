@@ -6,26 +6,17 @@ mod restore;
 async fn sessions_are_local_and_expired_rows_are_reclaimed_on_login() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("pug.db");
-    // A pre-upgrade service kept even its live sessions in the portable file.
-    let legacy = Accounts::portable(&path, true).await?;
-    let (name, password) = legacy.initialize().await?.unwrap();
-    let old = "a".repeat(64);
-    sqlx::query("INSERT INTO main.session VALUES (?, unixepoch() + 3600)")
-        .bind(digest(&old))
-        .execute(legacy.pool())
-        .await?;
-    legacy.close().await;
-
     let db = Accounts::open(&path, true).await?;
-    assert!(db.session(&old).await?.is_none());
-    assert!(db.renew_session(&old).await?.is_none());
+    let (name, password) = db.initialize().await?.unwrap();
     let token = db.login(&name, password.clone()).await?.unwrap();
-    let portable: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM main.session")
-        .fetch_one(db.pool())
-        .await?;
-    assert_eq!(portable, 0);
     let local = || sqlx::query_scalar::<_, Vec<u8>>("SELECT token_hash FROM sessions.session");
     assert_eq!(local().fetch_all(db.pool()).await?, [digest(&token)]);
+    assert!(
+        sqlx::query("UPDATE sessions.session SET account_fingerprint = NULL")
+            .execute(db.pool())
+            .await
+            .is_err()
+    );
     db.close().await;
 
     let db = Accounts::open(&path, true).await?;

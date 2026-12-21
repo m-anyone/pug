@@ -35,24 +35,7 @@ pub(super) fn pool(sessions: &Path, history: Option<&Path>) -> Result<SqlitePool
 }
 
 pub(super) async fn initialize(pool: &SqlitePool) -> Result<()> {
-    let migrated = crate::tasks::storage::initialize(pool).await?;
+    crate::tasks::storage::initialize(pool).await?;
     let mut db = pool.acquire().await?;
-    // Existing single-file sessions expire on upgrade. The empty original
-    // table remains usable by a rolled-back program. A first start also
-    // reclaims deleted tokens left in free pages or in a previous WAL.
-    let first_start = !super::session::exists(&mut db).await?;
-    let legacy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM main.session)")
-        .fetch_one(&mut *db)
-        .await?;
-    if legacy {
-        sqlx::query("DELETE FROM main.session")
-            .execute(&mut *db)
-            .await?;
-    }
-    if first_start || migrated || legacy {
-        super::backup::compact(&mut db).await?;
-    }
-    // Create the local schema after compaction so an interrupted upgrade
-    // retries the cleanup before accepting a login.
     super::session::initialize(&mut db).await
 }

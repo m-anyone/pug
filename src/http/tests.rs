@@ -213,7 +213,7 @@ async fn clients_have_independent_sessions_and_shared_revocation() -> Result<()>
         StatusCode::OK
     );
 
-    // An older client must never overwrite current values without a precondition.
+    // Require the current revision before overwriting system settings.
     let body = json!({"hostname":"local","timezone":"UTC"});
     assert_eq!(
         call(&app, "/api/system", "PUT", body, &second)
