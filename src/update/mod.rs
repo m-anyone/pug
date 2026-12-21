@@ -40,6 +40,9 @@ pub struct Update {
     pub notes: String,
     pub url: String,
     pub published_at: String,
+    // Keep the exact asset metadata from this check for the CLI download.
+    #[serde(skip)]
+    assets: Vec<assets::ReleaseAsset>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +50,7 @@ struct Release {
     tag_name: String,
     body: Option<String>,
     published_at: String,
+    assets: Vec<assets::ReleaseAsset>,
 }
 
 fn stable(tag: &str) -> Result<Version> {
@@ -70,6 +74,7 @@ impl Release {
             version: self.tag_name,
             notes: self.body.unwrap_or_default(),
             published_at: self.published_at,
+            assets: self.assets,
         })
     }
 }
@@ -109,11 +114,9 @@ pub async fn install(client: &Client, http: &Http) -> Result<()> {
         return Ok(());
     }
 
-    let key = option_env!("PUG_UPDATE_PUBLIC_KEY")
-        .filter(|key| !key.is_empty())
-        .context("This build has no embedded release verification key")?;
+    let asset = assets::select(&update.assets, std::env::consts::ARCH)?;
     if confirm(&update.version)? {
-        apply(root, http, &update.version, Some((client, key))).await?;
+        apply(root, http, &update.version, Some((client, asset))).await?;
         println!("Updated to Pug {}.", update.version);
     }
     Ok(())
@@ -136,7 +139,7 @@ async fn apply(
     root: &Path,
     http: &Http,
     target: &str,
-    release: Option<(&Client, &str)>,
+    release: Option<(&Client, assets::Asset)>,
 ) -> Result<()> {
     // Let Ctrl+C and SSH disconnects cancel a download cleanly. After switching starts
     // this short-lived CLI must finish its health check or recover the previous binary.
@@ -145,10 +148,10 @@ async fn apply(
     let cache = root.join("cache");
     let backup = root.join("backup/pug");
     let download;
-    let candidate = if let Some((client, key)) = release {
+    let candidate = if let Some((client, asset)) = release {
         println!("Downloading and verifying Pug {target}...");
         download = tokio::select! {
-            result = assets::download(client, key, target, &cache) => result?,
+            result = assets::download(client, asset, target, &cache) => result?,
             _ = interrupt.recv() => bail!("Download cancelled"),
             _ = hangup.recv() => bail!("Terminal disconnected"),
         };
@@ -197,6 +200,7 @@ mod tests {
             tag_name: "1.10.0".into(),
             body: None,
             published_at: String::new(),
+            assets: vec![],
         };
         assert!(release().into_update("1.9.9").unwrap().available);
         assert!(!release().into_update("1.10.0").unwrap().available);

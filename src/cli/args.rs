@@ -63,7 +63,7 @@ pub enum Command {
     /// Check GitHub Releases for updates
     #[command(hide = !crate::update::ENABLED)]
     CheckUpdate,
-    /// Install the latest signed release
+    /// Verify and install the latest GitHub release
     #[command(hide = !crate::update::ENABLED)]
     Update,
     /// Restore the previous executable

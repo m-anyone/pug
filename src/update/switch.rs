@@ -28,7 +28,7 @@ fn checksum(path: &Path) -> Result<String> {
 }
 
 pub(super) fn ensure_installed(root: &Path) -> Result<()> {
-    // An old download invoked by accident could select the wrong version or signing key.
+    // Compare versions against the executable that will actually be replaced.
     ensure!(
         std::env::current_exe()?.canonicalize()? == root.join("pug"),
         "Run the installed /opt/pug/pug executable"
