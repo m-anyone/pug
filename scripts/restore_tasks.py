@@ -4,6 +4,7 @@ from http.client import HTTPConnection
 import json
 from pathlib import Path
 import re
+import subprocess
 import time
 
 ARTIFACT = Path("/var/lib/pug-task/restore-probe")
@@ -72,3 +73,88 @@ class TaskProbe:
         assert self.request(self.task)["last"]["id"] == run_id
         assert self.request(f"tasks/runs/{run_id}")["output"] == self.output
         assert ARTIFACT.read_bytes() == b"result\n"
+
+
+class WorkerProbe:
+    # Gate each phase on the panel lifecycle, even on a slow VM. Appending to
+    # one file exposes a replay even if it reuses the same run ID.
+    code = """set -eu
+echo before
+echo before >> worker-steps
+until test -e worker-resume; do sleep 0.2; done
+echo middle >&2
+echo middle >> worker-steps
+until test -e worker-finish; do sleep 0.2; done
+echo after
+echo after >> worker-steps
+exit 17
+"""
+    steps = ARTIFACT.with_name("worker-steps")
+    resume = ARTIFACT.with_name("worker-resume")
+    finish = ARTIFACT.with_name("worker-finish")
+
+    def __init__(self, probe):
+        self.request = probe.request
+        definition = {**probe.definition, "name": "worker probe", "code": self.code,
+                      "timeout": 3, "plans": []}
+        saved = self.request("tasks", {"timezone": self.request("tasks")["timezone"],
+                                       "task": definition})
+        self.task = f"tasks/{saved['id']}"
+        self.revision = {"revision": saved["revision"]}
+        job = self.request(self.task + "/run", self.revision)
+        assert job["status"] == "running", job
+        self.run_id = job["id"]
+        self.detail = f"tasks/runs/{self.run_id}"
+        self.units = [f"pug-task-{saved['id']}.service", f"pug-worker-{self.run_id}.service"]
+        self.wait_for("before\n")
+        self.pids = self.main_pids()
+        self.check_running()
+
+    def main_pids(self):
+        raw = subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value",
+                                       *self.units], timeout=10)
+        pids = list(map(int, raw.split()))
+        assert len(set(pids)) == len(self.units) and min(pids) > 0, (self.units, raw)
+        return pids
+
+    def wait_for(self, expected):
+        deadline = time.monotonic() + 30
+        while not self.steps.is_file() or self.steps.read_text() != expected:
+            assert time.monotonic() < deadline, expected
+            time.sleep(0.2)
+
+    def check_running(self):
+        task = self.request(self.task)
+        assert task["revision"] == self.revision["revision"]
+        last = task["last"]
+        assert last["id"] == self.run_id and last["status"] == "running", last
+        assert self.request(self.detail)["status"] == "running"
+
+    def check_restart(self):
+        self.check_running()
+        self.request(self.task + "/run", self.revision, expected=409)
+        self.request(self.task + "/delete", self.revision, expected=409)
+        self.resume.touch(exist_ok=False)
+        self.wait_for("before\nmiddle\n")
+        self.check_running()
+
+    def finish_offline(self):
+        # Wait for both the script and its collector to exit before starting Pug.
+        assert self.main_pids() == self.pids
+        self.finish.touch(exist_ok=False)
+        self.wait_for("before\nmiddle\nafter\n")
+        deadline = time.monotonic() + 30
+        while any(Path(f"/proc/{pid}").exists() for pid in self.pids):
+            assert time.monotonic() < deadline, self.pids
+            time.sleep(0.2)
+
+    def check_result(self):
+        job = self.request(self.detail)
+        assert job["status"] == "failed" and job["exitCode"] == 17, job
+        assert job["output"] == self.steps.read_text() == "before\nmiddle\nafter\n", job
+        history = self.request(f"tasks/runs?taskId={job['taskId']}")
+        assert [row["id"] for row in history] == [self.run_id], history
+        self.request(self.task + "/delete", self.revision, expected=204)
+        self.request(self.detail, expected=404)
+        for path in [self.steps, self.resume, self.finish]:
+            path.unlink()

@@ -41,7 +41,7 @@ test-web: web/node_modules/.package-lock.json
 	@$(NODE) && npm --prefix web test
 
 test-restore:
-	cargo test --locked -- restore auth::session:: auth::tests::cli_reset cli::install:: tasks::tests::history:: reboot::timer:: update::switch::
+	cargo test --locked -- restore auth::session:: auth::tests::cli_reset cli::install:: tasks::tests::history:: tasks::tests::worker:: tasks::worker:: tasks::units:: reboot::timer:: update::switch::
 
 build-web: web/node_modules/.package-lock.json
 	@$(NODE) && npm --prefix web run build

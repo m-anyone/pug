@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from restore_tasks import ARTIFACT, TaskProbe
+from restore_tasks import ARTIFACT, TaskProbe, WorkerProbe
 
 ROOT = Path("/opt/pug")
 CLI = Path("/usr/local/bin/pug")
@@ -111,6 +111,12 @@ def check_archive(probe, archive):
 def purge():
     run(CLI, "uninstall", "--purge", input=b"y\n")
     assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+
+
+def check_uninstall_busy(*options):
+    attempt = subprocess.run([CLI, "uninstall", *options], input=b"y\n",
+                             capture_output=True, timeout=30)
+    assert attempt.returncode > 0 and b"tasks are still running" in attempt.stderr, attempt
 
 
 def check_session_swap(binary, source, archive, day):
@@ -239,9 +245,17 @@ def run_fixture(binary):
         assert b"04:37:00" in (UNITS / TIMER).read_bytes()
         assert b"/usr/local/lib/pug/pug scheduled-reboot" in (UNITS / "pug-reboot.service").read_bytes()
     check_isolation()
+    worker = WorkerProbe(probe)
+    run(CLI, "restart")
+    check_uninstall_busy()
+    worker.check_restart()
     run(CLI, "stop")
     check_portable(reboot=True)
+    check_uninstall_busy("--purge")
+    assert run("systemctl", "show", "-p", "ActiveState", "--value", "pug.service").strip() == b"inactive"
+    worker.finish_offline()
     run(CLI, "start")
+    worker.check_result()
     probe.check_local_run(new_run)
     run(CLI, "uninstall")
     run(binary, "install")
