@@ -1,4 +1,4 @@
-use super::super::{fresh, legacy, paths};
+use super::super::{fresh, paths};
 use crate::{
     auth::Accounts,
     config::Config,
@@ -125,7 +125,6 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     source.close()?;
 
     assert!(!fresh(dest)?);
-    assert!(!legacy(dest)?);
     let config = Config::load(&dest.join("config.toml"))?;
     assert_eq!(config.http.port, 18500);
     assert_eq!(config.http.base_path.as_str(), "/ops/");

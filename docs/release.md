@@ -26,4 +26,4 @@
 
 两项校验都通过后, Pug 将候选程序从 `/var/cache/pug` 复制到程序所在的文件系统, 原子替换 `/usr/local/lib/pug/pug`. CLI 重启服务并核对 HTTP 返回的版本号. 15 秒内无法确认新版本时, CLI 尝试恢复并启动旧程序.
 
-健康检查通过后, 上一版程序和校验信息保存在 `/usr/local/lib/pug/backup`, 供 `sudo pug rollback` 使用. 账号, 配置和数据库独立保存在 `/opt/pug`. 首次从旧目录布局升级时, 按[备份和恢复](restore.md)中的步骤执行新版 `install`.
+健康检查通过后, 上一版程序和校验信息保存在 `/usr/local/lib/pug/backup`, 供 `sudo pug rollback` 使用. 账号, 配置和数据库独立保存在 `/opt/pug`. 迁移到新主机时, 按[备份和恢复](restore.md)中的步骤执行 `install`.

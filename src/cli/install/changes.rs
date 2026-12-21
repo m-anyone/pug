@@ -2,7 +2,7 @@
 //! additions and can put the previous service back into operation.
 use super::{
     paths::{self, LINK, MARKER, SERVICE, UNIT},
-    program::{self, Entry, Program},
+    program::Program,
 };
 use crate::cli::{BIN, CACHE, PROGRAM, manage::systemctl};
 use anyhow::Result;
@@ -17,8 +17,6 @@ enum Undo {
     Directory(PathBuf),
     NewDatabase(PathBuf),
     NewLocalDatabases,
-    Unit(String),
-    LegacyLink,
     StopService,
     Systemctl(&'static [&'static str]),
 }
@@ -54,7 +52,7 @@ impl Changes {
         self.0.push(Undo::NewLocalDatabases);
     }
 
-    pub fn stop_old(&mut self) -> Result<()> {
+    pub fn stop_for_repair(&mut self) -> Result<()> {
         systemctl(&["stop", "pug.service"])?;
         self.0.push(Undo::Systemctl(&["start", "pug.service"]));
         Ok(())
@@ -73,22 +71,13 @@ impl Changes {
             paths::copy_binary()?;
             self.0.push(Undo::File(BIN.into()));
         }
-        if program.link != Entry::Current {
+        if !program.link {
             fs::create_dir_all("/usr/local/bin")?;
-            if program.link == Entry::Legacy {
-                fs::remove_file(LINK)?;
-                self.0.push(Undo::LegacyLink);
-            }
             symlink(BIN, LINK)?;
             self.0.push(Undo::File(LINK.into()));
         }
-        if program.unit != Entry::Current {
+        if !program.unit {
             self.0.push(Undo::Systemctl(&["daemon-reload"]));
-            if program.unit != Entry::Missing {
-                let previous = fs::read_to_string(UNIT)?;
-                fs::remove_file(UNIT)?;
-                self.0.push(Undo::Unit(previous));
-            }
             self.create(Path::new(UNIT), SERVICE.as_bytes(), 0o644)?;
             systemctl(&["daemon-reload"])?;
         }
@@ -126,8 +115,6 @@ impl Changes {
                 Undo::NewDatabase(path) => remove_database(&path),
                 Undo::NewLocalDatabases => super::local::purge(),
                 Undo::Systemctl(args) => run(args),
-                Undo::Unit(unit) => paths::create(Path::new(UNIT), unit.as_bytes(), 0o644),
-                Undo::LegacyLink => symlink(program::OLD_BIN, LINK).map_err(Into::into),
             };
             result = result.and(action);
         }

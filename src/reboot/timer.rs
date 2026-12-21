@@ -151,7 +151,7 @@ fn reconcile(units: &Path, plans: &[Plan], run: impl Fn(&[&str]) -> Result<()>) 
         run(&["is-active", "--quiet", TIMER])
     })();
 
-    // The target may have had no timer, or used the legacy executable path.
+    // Restore both files and the timer's previous activation state.
     if let Err(error) = result {
         let rollback = || {
             // Complete the independent cleanup steps even if systemd is down.

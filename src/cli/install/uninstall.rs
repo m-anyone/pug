@@ -9,7 +9,7 @@ use anyhow::{Result, ensure};
 use std::{fs, path::Path};
 
 pub async fn uninstall(purge: bool) -> Result<()> {
-    let program = Program::inspect(false)?;
+    let program = Program::inspect()?;
     let installed = program.complete();
     ensure!(
         installed || program.absent(),

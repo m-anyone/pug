@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use changes::Changes;
 pub use data::check_root;
 pub use paths::private_dir;
-use program::{Entry, Program};
+use program::Program;
 use std::{
     net::{IpAddr, TcpListener},
     os::unix::process::CommandExt,
@@ -36,8 +36,7 @@ pub async fn install(
     let _lock = lock::maintenance()?;
     let root = Path::new(ROOT);
     let fresh = data::fresh(root)?;
-    let legacy = !fresh && data::legacy(root)?;
-    let program = Program::inspect(legacy)?;
+    let program = Program::inspect()?;
     ensure!(
         !fresh || program.absent(),
         "Restore {ROOT} before repairing Pug"
@@ -65,10 +64,6 @@ pub async fn install(
             .with_context(|| format!("Installation failed: {error:#}. Rollback failed"))?;
         return Err(error).context("Installation failed");
     }
-    if legacy {
-        data::retire_legacy(root)
-            .context("Pug is ready. Failed to clean up the old installation")?;
-    }
     Ok(())
 }
 
@@ -82,17 +77,14 @@ async fn apply(changes: &mut Changes, program: Program, initial: Option<String>)
     cfg.proxy.client()?;
     let schedules = crate::reboot::prepare_restore()?;
 
-    let enabled = program.unit != Entry::Missing && program::service_state("is-enabled")?;
+    let enabled = program.unit && program::service_state("is-enabled")?;
     let mut running = program::service_state("is-active")?;
-    if running && (!program.binary || program.unit != Entry::Current) {
-        ensure!(
-            program.unit != Entry::Missing,
-            "Another pug.service is active"
-        );
-        changes.stop_old()?;
+    ensure!(!running || program.unit, "Another pug.service is active");
+    if running && !program.binary {
+        changes.stop_for_repair()?;
         running = false;
     }
-    // Exclude foreground servers while migrating data. Release the service
+    // Exclude foreground servers while restoring data. Release the service
     // lock before systemd starts Pug, keeping the maintenance lock throughout.
     let service = if !running {
         let lock = lock::service()?;

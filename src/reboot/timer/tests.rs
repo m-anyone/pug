@@ -67,10 +67,7 @@ fn restore_creates_repairs_and_reuses_the_timer() -> Result<()> {
         ["is-enabled", "is-active", "enable", "restart", "is-active"]
     );
 
-    fs::write(
-        &service,
-        format!("{HEADER}ExecStart=/opt/pug/pug scheduled-reboot\n"),
-    )?;
+    fs::remove_file(&service)?;
     reconcile(dir.path(), &[enabled()], run)?;
     assert_eq!(fs::read_to_string(&service)?, expected);
     assert!(calls.take().iter().any(|call| call == "restart"));
@@ -101,16 +98,18 @@ fn failed_cleanup_still_removes_new_unit_files() -> Result<()> {
 
 #[test]
 fn failed_activation_restores_the_previous_units() -> Result<()> {
-    for legacy in [false, true] {
+    for existing in [false, true] {
         let dir = tempfile::tempdir()?;
         let service = dir.path().join(SERVICE);
         let file = dir.path().join(TIMER);
-        let old = format!("{HEADER}ExecStart=/opt/pug/pug scheduled-reboot\n");
-        let calendar = timer(&["OnCalendar=Thu *-*-* 04:00:00".into()]);
-        if legacy {
-            fs::write(&service, &old)?;
-            fs::write(&file, &calendar)?;
-        }
+        let previous = if existing {
+            let mut previous = enabled();
+            previous.days = vec![4];
+            reconcile(dir.path(), &[previous], |_| Ok(()))?;
+            Some((fs::read(&service)?, fs::read(&file)?))
+        } else {
+            None
+        };
         let restarted = Cell::new(false);
         let calls = RefCell::new(Vec::new());
         let result = reconcile(dir.path(), &[enabled()], |args| {
@@ -130,9 +129,9 @@ fn failed_activation_restores_the_previous_units() -> Result<()> {
                 .to_string()
                 .contains("failed health check")
         );
-        if legacy {
-            assert_eq!(fs::read_to_string(&service)?, old);
-            assert_eq!(fs::read_to_string(&file)?, calendar);
+        if let Some((unit, calendar)) = previous {
+            assert_eq!(fs::read(&service)?, unit);
+            assert_eq!(fs::read(&file)?, calendar);
             assert_eq!(calls.take().last().unwrap(), "restart");
         } else {
             assert!(!service.exists() && !file.exists());
