@@ -13,6 +13,7 @@ class DevelopmentTests(unittest.TestCase):
         for path in (
             "Cargo.lock", "src/main.rs", "src/cli/install/pug.service",
             "config.example.toml", "migrations/0001_accounts.sql",
+            "src/network/netplan/controller.py", "src/network/netplan/tests.py",
         ):
             self.assertIn(Path(path), files)
         self.assertFalse(any(path.parts[0] in ("build", "web", ".dev", ".git") for path in files))
