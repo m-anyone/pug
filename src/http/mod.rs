@@ -1,3 +1,4 @@
+mod account;
 mod reboot;
 mod security;
 mod session;
@@ -17,7 +18,7 @@ use axum::{
         IntoResponse, Redirect, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::{Value, json};
 use tower_http::trace::TraceLayer;
@@ -73,6 +74,7 @@ fn router(config: &Config, db: Accounts) -> anyhow::Result<Router> {
         .route("/session", get(session::current))
         .route("/login", post(session::login))
         .route("/logout", post(session::logout))
+        .route("/account", put(account::save))
         .route("/status", get(status))
         .route("/reboot", get(reboot::get).put(reboot::save))
         .route("/reboot/history", get(reboot::history))
@@ -150,7 +152,7 @@ async fn status(session: Session, State(state): State<App>) -> Response {
     let mut rx = system::subscribe();
     let stream = async_stream::stream! {
         loop {
-            // A long-lived stream must also respect revocations performed by the CLI.
+            // Recheck long-lived streams after logouts and credential changes.
             match state.db.session(&session.token).await {
                 Ok(Some(_)) => {}
                 Ok(None) => {

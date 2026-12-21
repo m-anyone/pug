@@ -1,8 +1,9 @@
+mod change;
 mod password;
 
 use std::{path::Path, time::Duration};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use sqlx::{
@@ -10,6 +11,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+pub use change::ChangeResult;
 pub use password::{generate, validate_password, validate_username};
 
 pub const SESSION_SECONDS: i64 = 12 * 60 * 60;
@@ -88,7 +90,7 @@ impl Accounts {
         sqlx::query("DELETE FROM session WHERE expires <= unixepoch()")
             .execute(&mut *tx)
             .await?;
-        // A CLI reset may have completed while Argon2 was checking the old password.
+        // Credentials may have changed while Argon2 was checking the old password.
         let result = sqlx::query(
             "INSERT INTO session (token_hash, expires)
              SELECT ?, unixepoch() + ? FROM administrator WHERE revision = ?",
@@ -131,40 +133,6 @@ impl Accounts {
             .bind(digest(token))
             .execute(&self.0)
             .await?;
-        Ok(())
-    }
-
-    pub async fn reset(&self, username: Option<&str>, password: Option<String>) -> Result<()> {
-        ensure!(
-            username.is_some() || password.is_some(),
-            "A username or password is required"
-        );
-        if let Some(user) = username {
-            validate_username(user)?;
-        }
-        let hash = if let Some(p) = password {
-            validate_password(&p)?;
-            Some(password::hash(p).await?)
-        } else {
-            None
-        };
-        let mut tx = self.0.begin().await?;
-        let result = sqlx::query(
-            "UPDATE administrator
-             SET username = coalesce(?, username), password_hash = coalesce(?, password_hash),
-                 revision = revision + 1
-             WHERE id = 1",
-        )
-        .bind(username)
-        .bind(hash)
-        .execute(&mut *tx)
-        .await?;
-        ensure!(
-            result.rows_affected() == 1,
-            "Administrator is not initialized"
-        );
-        sqlx::query("DELETE FROM session").execute(&mut *tx).await?;
-        tx.commit().await?;
         Ok(())
     }
 }

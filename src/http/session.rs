@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{ApiError, App, security};
 
-const UNAUTHORIZED: ApiError = ApiError(StatusCode::UNAUTHORIZED, "请登录");
+pub(super) const UNAUTHORIZED: ApiError = ApiError(StatusCode::UNAUTHORIZED, "请登录");
 
 pub(super) fn cookie_name(base: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -26,7 +26,7 @@ pub(super) fn cookie_name(base: &str) -> String {
 
 pub struct Session {
     pub token: String,
-    username: String,
+    pub(super) username: String,
 }
 
 impl FromRequestParts<App> for Session {
@@ -96,10 +96,14 @@ pub async fn logout(
     if let Some(old) = jar.get(&state.cookie_name) {
         state.db.logout(old.value()).await?;
     }
-    Ok((
+    Ok(clear_cookie(&state, jar))
+}
+
+pub(super) fn clear_cookie(state: &App, jar: CookieJar) -> (CookieJar, StatusCode) {
+    (
         jar.remove(
             Cookie::build(state.cookie_name.clone()).path(state.base_path.as_str().to_owned()),
         ),
         StatusCode::NO_CONTENT,
-    ))
+    )
 }
