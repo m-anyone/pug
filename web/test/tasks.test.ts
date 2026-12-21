@@ -1,0 +1,117 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { QueryClient } from '@tanstack/react-query';
+import { ApiError } from '../src/api/client.ts';
+import { execute, requestId, summary, uncertain, type Command } from '../src/tasks/api.ts';
+import { changed, definition, edit, problem, stale } from '../src/tasks/form.ts';
+import { clearTaskHistory } from '../src/tasks/historyCache.ts';
+import type { Snapshot, Task } from '../src/tasks/types.ts';
+
+const task: Task = {
+  id: 1, name: '检查磁盘', user: 'pug-task', interpreter: 'bash', code: 'df -h', timeout: 10,
+  plans: [{ kind: 'week', cron: '0 2 * * 1,2,3,4,5', enabled: true }],
+  revision: '1-1-UTC', next: [3600, 7200, 10800], last: null, timezone: 'UTC',
+};
+const snapshot: Snapshot = { time: 120, timezone: 'UTC', users: ['pug-task'], tasks: [summary(task)] };
+
+test('manual drafts respect account, name, timeout and UTF-8 byte limits', () => {
+  const draft = edit(snapshot);
+  assert.deepEqual(draft.fields.plans, []);
+  assert.equal(draft.fields.user, 'pug-task');
+  assert.ok(!changed(draft));
+  const valid = { ...draft.fields, name: ' 测试 ', code: 'a'.repeat(65_536) };
+  assert.equal(problem(valid, snapshot.users), null);
+  assert.equal(definition(valid).name, '测试');
+  for (const patch of [
+    { user: 'root' }, { name: 'x'.repeat(65) }, { name: 'x\t中' }, { code: '文'.repeat(22_000) },
+    { code: '  ' }, { code: 'abc\0' }, { timeout: '' }, { timeout: '0.5' }, { timeout: '1441' },
+  ]) assert.ok(problem({ ...valid, ...patch }, snapshot.users));
+});
+
+test('drafts retain the original revision and timezone across external edits and deletion', () => {
+  const draft = edit(snapshot, task);
+  assert.equal('code' in summary(task), false);
+  assert.equal(changed(draft), false);
+  const changedCode = { ...draft, fields: { ...draft.fields, code: 'df -i' } };
+  assert.equal(changed(changedCode), true);
+  assert.equal(changedCode.base?.code, 'df -h');
+  assert.equal(stale(changedCode, task, 'UTC'), false);
+  assert.equal(stale(changedCode, { ...summary(task), revision: '2' }, 'UTC'), true);
+  assert.equal(stale(changedCode, task, 'Asia/Shanghai'), true);
+  assert.equal(stale(changedCode, undefined, 'UTC'), true);
+  assert.equal(stale(edit(snapshot), undefined, 'UTC'), false);
+});
+
+test('manual runs and creation carry stable keys across explicit retries and never auto-repeat', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(task));
+  const draft = edit(snapshot);
+  draft.fields = { ...draft.fields, name: '手动任务', code: 'pwd' };
+  const create: Command = { kind: 'save', draft, requestId: requestId() };
+  const run: Command = { kind: 'run', task, requestId: requestId() };
+  assert.match(create.requestId, /^[0-9a-f]{32}$/);
+  assert.notEqual(create.requestId, run.requestId);
+  for (const command of [create, run]) {
+    fetch.mock.resetCalls();
+    fetch.mock.mockImplementationOnce(async () => { throw new TypeError('connection reset'); });
+    await assert.rejects(execute(command), uncertain);
+    assert.equal(fetch.mock.callCount(), 1);
+    await execute(command);
+    for (const { arguments: [path, options] } of fetch.mock.calls) {
+      assert.equal(path, command.kind === 'run' ? '/api/tasks/1/run' : '/api/tasks');
+      assert.equal(options?.method, 'POST');
+      const body = JSON.parse(String(options?.body));
+      assert.deepEqual(body, command.kind === 'run'
+        ? { revision: task.revision, requestId: run.requestId }
+        : { task: definition(draft.fields), timezone: 'UTC', requestId: create.requestId });
+    }
+  }
+});
+
+test('ambiguous updates only accept a full match, including timezone and plan status', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(task));
+  const draft = edit(snapshot, task);
+  draft.fields = { ...draft.fields, code: 'pwd' };
+  const save: Command = { kind: 'save', draft, requestId: requestId() };
+  const saved = { ...task, code: 'pwd', revision: 'r2' };
+  for (const current of [saved, task, { ...saved, timezone: 'Asia/Tokyo' }, { ...saved, plans: [] },
+    { ...saved, plans: [{ ...task.plans[0], enabled: false }] }]) {
+    fetch.mock.resetCalls();
+    fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 504 }));
+    fetch.mock.mockImplementationOnce(async () => Response.json(current), 1);
+    if (current === saved) assert.deepEqual(await execute(save), { kind: 'save', task: saved });
+    else await assert.rejects(execute(save), ApiError);
+    assert.deepEqual(fetch.mock.calls.map(c => c.arguments[1]?.method), ['PUT', 'GET']);
+    assert.deepEqual(JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body)),
+      { task: definition(draft.fields), revision: task.revision, timezone: 'UTC' });
+  }
+});
+
+test('deletion carries only the saved revision, including retries after an absent result', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  assert.deepEqual(await execute({ kind: 'delete', task }), { kind: 'delete', id: 1 });
+  const [url, options] = fetch.mock.calls[0].arguments;
+  assert.equal(url, '/api/tasks/1/delete');
+  assert.deepEqual(JSON.parse(String(options?.body)), { revision: task.revision });
+  assert.equal(uncertain(new ApiError(409, 'conflict')), false);
+  assert.equal(uncertain(new DOMException('cancelled', 'AbortError')), false);
+});
+
+test('deletion clears the task history and its output before the overview reloads', () => {
+  const client = new QueryClient();
+  const removed = { taskId: 1, id: 41 };
+  const kept = { taskId: 2, id: 42 };
+  const overview = ['task-runs', undefined];
+  client.setQueryData(overview, [kept, removed]);
+  for (const run of [removed, kept]) {
+    client.setQueryData(['task-runs', run.taskId], [run]);
+    client.setQueryData(['task-output', run.id], { ...run, output: 'log' });
+  }
+  clearTaskHistory(client, 1);
+  assert.deepEqual(client.getQueryData(overview), [kept]);
+  assert.ok(client.getQueryState(overview)?.isInvalidated);
+  assert.deepEqual(client.getQueryData(['task-runs', 1]), []);
+  assert.equal(client.getQueryData(['task-output', 41]), undefined);
+  assert.deepEqual(client.getQueryData(['task-runs', 2]), [kept]);
+  assert.deepEqual(client.getQueryData(['task-output', 42]), { ...kept, output: 'log' });
+  client.clear();
+});
