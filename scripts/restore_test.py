@@ -242,6 +242,7 @@ def run_fixture(binary):
     archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
     check_archive(probe, archive)
     old_output = probe.output
+    old_lookup = probe.lookup
     purge()
     # Remove just the test artifact to simulate a fresh host. The backup
     # must carry the task definition without bringing its files back.
@@ -262,10 +263,12 @@ def run_fixture(binary):
         if installer == binary:
             probe.request("session", expected=401)
             probe.sign_in()
+            probe.request(old_lookup, expected=404)
             new_run = probe.execute()
+            # The new run can reuse the numeric ID, but has a different request ID.
+            probe.request(old_lookup, expected=404)
             probe.check_manual(manual_id)
             root.execute()
-            # A new host may reuse the first run's numeric ID.
             assert probe.output != old_output
         else:
             probe.check_local_run(new_run)
@@ -299,6 +302,7 @@ def run_fixture(binary):
     run(binary, "install")
     probe.request("session", expected=401)
     probe.sign_in()
+    probe.request(probe.lookup, expected=404)
     task = probe.request(probe.task)
     assert not any(plan["enabled"] for plan in task["plans"])
     assert task["last"] is None and not probe.request("tasks/runs")

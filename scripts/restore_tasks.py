@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+from uuid import uuid4
 
 ARTIFACT = Path("/var/lib/pug-task/restore-probe")
 
@@ -51,14 +52,20 @@ class TaskProbe:
         finally:
             connection.close()
 
+    def start_task(self, task):
+        path = f"tasks/{task['id']}/run"
+        key = uuid4().hex
+        job = self.request(path, {"revision": task["revision"], "requestId": key})
+        return job, f"{path}?requestId={key}"
+
     def run_task(self, task):
-        job = self.request(f"tasks/{task['id']}/run", {"revision": task["revision"]})
+        job, lookup = self.start_task(task)
         deadline = time.monotonic() + 30
         while job["status"] == "running" and time.monotonic() < deadline:
             time.sleep(0.2)
             job = self.request(f"tasks/runs/{job['id']}")
         assert job["status"] == "success" and job["trigger"] == "manual", job
-        return job
+        return job, lookup
 
     def check_manual(self, task_id=None):
         # Create without a schedule, then exercise the same task after restore.
@@ -70,10 +77,11 @@ class TaskProbe:
             task_id = saved["id"]
         task = self.request(f"tasks/{task_id}")
         assert task["plans"] == [] and task["next"] == [] and task["last"] is None
-        job = self.run_task(task)
+        job, lookup = self.run_task(task)
         assert job["output"] == "manual\n" and job["exitCode"] == 0, job
         current = self.request(f"tasks/{task_id}")
         assert current["last"]["id"] == job["id"] and current["next"] == []
+        assert self.request(lookup) == current["last"]
         return task_id
 
     def execute(self):
@@ -81,7 +89,7 @@ class TaskProbe:
         assert all(task[key] == value for key, value in self.definition.items())
         assert task["last"] is None and not self.request("tasks/runs")
         assert not ARTIFACT.exists()
-        job = self.run_task(task)
+        job, self.lookup = self.run_task(task)
         self.output = job["output"]
         assert re.fullmatch(r"pug-restore-[0-9a-f-]{36}\n", self.output), job
         assert self.output.strip() not in self.definition["code"]
@@ -90,7 +98,11 @@ class TaskProbe:
 
     def check_local_run(self, run_id):
         assert self.request("session")["username"] == self.login["Username"]
-        assert self.request(self.task)["last"]["id"] == run_id
+        # Looking up the original request must leave exactly one run on this host.
+        run = self.request(self.lookup)
+        assert run["id"] == run_id and run["status"] == "success" and run["exitCode"] == 0, run
+        assert "output" not in run and run == self.request(self.task)["last"], run
+        assert self.request(f"tasks/runs?taskId={run['taskId']}") == [run]
         assert self.request(f"tasks/runs/{run_id}")["output"] == self.output
         assert ARTIFACT.read_bytes() == b"result\n"
 
@@ -117,7 +129,7 @@ class RootProbe:
         task = self.request(self.task)
         assert all(task[key] == value for key, value in self.definition.items())
         assert task["last"] is None
-        job = self.probe.run_task(task)
+        job, _ = self.probe.run_task(task)
         assert job["user"] == "root" and job["output"] == "0\n0\n", job
 
     def check_revoked(self):
@@ -154,7 +166,7 @@ exit 17
                                        "task": definition})
         self.task = f"tasks/{saved['id']}"
         self.revision = {"revision": saved["revision"]}
-        job = self.request(self.task + "/run", self.revision)
+        job, self.lookup = probe.start_task(saved)
         assert job["status"] == "running", job
         self.run_id = job["id"]
         self.detail = f"tasks/runs/{self.run_id}"
@@ -181,6 +193,7 @@ exit 17
         assert task["revision"] == self.revision["revision"]
         last = task["last"]
         assert last["id"] == self.run_id and last["status"] == "running", last
+        assert self.request(self.lookup) == last
         assert self.request(self.detail)["status"] == "running"
 
     def check_restart(self):
@@ -207,7 +220,9 @@ exit 17
         assert job["output"] == self.steps.read_text() == "before\nmiddle\nafter\n", job
         history = self.request(f"tasks/runs?taskId={job['taskId']}")
         assert [row["id"] for row in history] == [self.run_id], history
+        assert self.request(self.lookup) == history[0]
         self.request(self.task + "/delete", self.revision, expected=204)
         self.request(self.detail, expected=404)
+        self.request(self.lookup, expected=404)
         for path in [self.steps, self.resume, self.finish]:
             path.unlink()
