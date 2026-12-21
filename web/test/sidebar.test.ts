@@ -6,7 +6,8 @@ import type { MouseEvent } from 'react';
 
 test('the icon rail and full drawer share all labelled links in order', () => {
   assert.deepEqual(pages.map(({ to, label }) => [to, label]), [
-    ['/', '状态'], ['/tasks', '定时任务'], ['/reboot', '重启计划'], ['/system', '系统'], ['/settings', '设置'],
+    ['/', '状态'], ['/network', '网络'], ['/tasks', '定时任务'], ['/reboot', '重启计划'],
+    ['/system', '系统'], ['/settings', '设置'],
   ]);
   assert.equal(new Set(pages.map(({ icon }) => icon)).size, pages.length);
 });

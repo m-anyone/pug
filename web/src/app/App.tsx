@@ -9,6 +9,7 @@ import { pages } from './sidebar';
 import styles from './app.module.css';
 
 const System = lazy(() => import('../system/System'));
+const Network = lazy(() => import('../network/Network'));
 const Tasks = lazy(() => import('../tasks/Tasks'));
 const Reboot = lazy(() => import('../reboot/Reboot'));
 const Settings = lazy(() => import('../settings/Settings'));
@@ -61,6 +62,7 @@ export function App() {
     <Layout username={session.data.username}>
       <Routes>
         <Route path="/" element={<Status />} />
+        <Route path="/network" element={<Suspense fallback={<Pending />}><Network /></Suspense>} />
         <Route path="/tasks" element={<Suspense fallback={<Pending />}><Tasks /></Suspense>} />
         <Route path="/reboot" element={<Suspense fallback={<Pending />}><Reboot /></Suspense>} />
         <Route path="/system" element={<Suspense fallback={<Pending />}><System /></Suspense>} />
