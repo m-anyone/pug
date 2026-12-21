@@ -40,7 +40,11 @@ impl FromRequestParts<App> for Session {
             .to_owned();
         // Task polling, session probes and status reconnects can run in an idle tab.
         let username = match (&parts.method, parts.uri.path()) {
-            (&Method::GET, "/session" | "/status" | "/tasks" | "/tasks/runs")
+            (
+                &Method::GET,
+                "/session" | "/status" | "/tasks" | "/tasks/runs" | "/network" | "/network/wifi"
+                | "/network/history",
+            )
             | (&Method::POST, "/tasks/preview") => state.db.session(&token).await?,
             _ => state.db.renew_session(&token).await?,
         }

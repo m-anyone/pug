@@ -1,4 +1,5 @@
 mod account;
+mod network;
 mod reboot;
 mod tasks;
 
@@ -127,6 +128,9 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
     for path in [
         "/ops/pug/api/session",
         "/ops/pug/api/status",
+        "/ops/pug/api/network",
+        "/ops/pug/api/network/wifi",
+        "/ops/pug/api/network/history",
         "/ops/pug/api/tasks",
         "/ops/pug/api/tasks/runs",
     ] {
@@ -162,7 +166,15 @@ async fn spa_and_api_routes_stay_separate() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;
     let app = router(&Config::default(), db)?;
-    for path in ["/", "/login", "/tasks", "/reboot", "/settings", "/system"] {
+    for path in [
+        "/",
+        "/login",
+        "/network",
+        "/tasks",
+        "/reboot",
+        "/settings",
+        "/system",
+    ] {
         let response = call(&app, path, "GET", Value::Null, "").await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["content-type"], "text/html");
@@ -259,6 +271,7 @@ async fn subpath_scopes_the_panel_api_and_session() -> Result<()> {
         for path in [
             "/ops/pug/",
             "/ops/pug/tasks",
+            "/ops/pug/network",
             "/ops/pug/reboot",
             "/ops/pug/settings",
             "/ops/pug/login",

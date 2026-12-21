@@ -39,6 +39,7 @@ impl Accounts {
         sqlx::query("PRAGMA history.journal_mode=WAL")
             .execute(&db.0)
             .await?;
+        crate::network::initialize(&db.0).await?;
         Ok(db)
     }
 

@@ -1,4 +1,5 @@
 mod account;
+mod network;
 mod reboot;
 mod security;
 mod session;
@@ -34,6 +35,7 @@ use session::Session;
 
 struct Services {
     db: Accounts,
+    network: crate::network::Network,
     tasks: crate::tasks::Tasks,
     base_path: BasePath,
     cookie_name: String,
@@ -77,6 +79,7 @@ where
     let base = &config.http.base_path;
     let state = Arc::new(Services {
         tasks: crate::tasks::Tasks::new(db.pool(), &config.tasks),
+        network: crate::network::Network::new(db.pool()),
         db,
         base_path: base.clone(),
         cookie_name: session::cookie_name(base.as_str()),
@@ -84,12 +87,19 @@ where
         limit: Default::default(),
         client: config.proxy.client()?,
     });
+    if !cfg!(test) {
+        state.network.clone().start();
+    }
     let api = Router::new()
         .route("/session", get(session::current))
         .route("/login", post(session::login))
         .route("/logout", post(session::logout))
         .route("/account", put(account::save))
         .route("/status", get(status))
+        .route("/network", get(network::overview))
+        .route("/network/wifi", get(network::devices).post(network::change))
+        .route("/network/wifi/scan", post(network::scan))
+        .route("/network/history", get(network::history))
         .route("/reboot", get(reboot::get).put(reboot::save))
         .route(
             "/reboot/now",

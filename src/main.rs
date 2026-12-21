@@ -2,6 +2,7 @@ mod auth;
 mod cli;
 mod config;
 mod http;
+mod network;
 mod reboot;
 mod system;
 mod tasks;
