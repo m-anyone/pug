@@ -38,7 +38,7 @@ async fn task_history_exposes_the_full_retained_set_and_a_short_overview() -> Re
     // Interleave two tasks so filtering after the limit would lose half the rows.
     sqlx::query(
         "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<200)
-         INSERT INTO task_run(task_id,name,user,revision,trigger,started_at,status,output)
+         INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,output)
          SELECT 1+n%2,'example','pug-task','old','manual',n,'success','log' FROM seq",
     )
     .execute(db.pool())

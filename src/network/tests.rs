@@ -195,6 +195,7 @@ async fn restore_keeps_wifi_history_and_policy_only_on_the_origin() -> anyhow::R
     .await?;
     history::prune(db.pool(), now).await?;
     db.close().await;
+    Accounts::prepare_backup(&origin).await?;
     fs::copy(&origin, &backup)?;
     assert!(
         !fs::read(&backup)?
@@ -212,6 +213,7 @@ async fn restore_keeps_wifi_history_and_policy_only_on_the_origin() -> anyhow::R
     assert_eq!(page.items.len(), 5);
     assert_eq!(page.total, 25);
     db.close().await;
+    Accounts::restore(&backup, true).await?;
     let target = Accounts::open(&backup, true).await?;
     assert!(history::load(target.pool(), "wlan0").await? == State::default());
     assert_eq!(history::read(target.pool(), None, 1, now).await?.total, 0);

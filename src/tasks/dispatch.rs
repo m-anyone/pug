@@ -140,7 +140,7 @@ impl Tasks {
             ("running", "")
         };
         let run = sqlx::query_as::<_, Run>(
-            "INSERT INTO task_run (task_id,name,user,revision,trigger,started_at,status,output,request_id)
+            "INSERT INTO history.task_run (task_id,name,user,revision,trigger,started_at,status,output,request_id)
              VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *"
         )
         .bind(id)

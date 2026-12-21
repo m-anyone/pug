@@ -48,11 +48,33 @@ fn unit_uses_fixed_commands_and_revalidated_ids() -> Result<()> {
         "--property=RuntimeMaxSec=120s",
         "--property=KillMode=control-group",
         "--property=NoNewPrivileges=yes",
+        "--property=WorkingDirectory=~",
     ] {
         assert!(args.contains(&required));
     }
     assert!(args.ends_with(&["--", "/bin/sh", "-c", launcher("python3")?]));
     assert!(!args.contains(&"--property=DynamicUser=yes"));
+    assert!(!args.iter().any(|s| s.contains("/opt/pug")));
+    Ok(())
+}
+
+#[test]
+fn restore_uses_host_local_task_directory() -> Result<()> {
+    let cmd = service(1, "sh", Identity::Dynamic, Duration::from_secs(60))?;
+    let args = cmd.as_std().get_args().collect::<Vec<_>>();
+    for required in [
+        "--property=DynamicUser=yes",
+        "--property=StateDirectory=pug-task",
+        "--working-directory=/var/lib/pug-task",
+        "--setenv=HOME=/var/lib/pug-task",
+    ] {
+        assert!(args.iter().any(|s| *s == required), "{required}");
+    }
+    assert!(
+        !args
+            .iter()
+            .any(|s| s.to_string_lossy().contains("/opt/pug"))
+    );
     Ok(())
 }
 
@@ -107,7 +129,17 @@ async fn systemd_runner_smoke() -> Result<()> {
     let id = 10_000_000_000 + i64::from(std::process::id());
     let mut task = Definition {
         name: "runner smoke test".into(),
-        code: "set -eu\ntest \"$(id -u)\" != 0\ntest \"$HOME\" -ef .\ntest -w .\necho ready\ncat\necho done >&2".into(),
+        code: r#"set -eu
+test "$(id -u)" != 0
+test "$HOME" = /var/lib/pug-task
+test . -ef "$HOME"
+test ! -r /opt/pug/config.toml
+test ! -r /opt/pug/data/pug.db
+echo ready > .runner-smoke
+cat .runner-smoke
+cat
+echo done >&2"#
+            .into(),
         user: "pug-task".into(),
         timeout: 1,
         interpreter: "bash".into(),
@@ -119,7 +151,7 @@ async fn systemd_runner_smoke() -> Result<()> {
     assert_eq!(result.output.trim(), "ready\ndone");
 
     task.interpreter = "sh".into();
-    task.code = "cat\necho done\nexit 7".into();
+    task.code = "set -e\ntest \"$(cat .runner-smoke)\" = ready\ncat\necho done\nexit 7".into();
     let result = execute(id + 2, &task).await?;
     assert_eq!(result.status, "failed", "{}", result.output);
     assert_eq!(result.exit_code, Some(7), "{}", result.output);

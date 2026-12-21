@@ -2,6 +2,7 @@ mod dispatch;
 mod history;
 mod runner;
 pub(crate) mod schedule;
+pub(crate) mod storage;
 mod store;
 #[cfg(test)]
 mod tests;

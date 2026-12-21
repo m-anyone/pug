@@ -12,7 +12,7 @@ class DevelopmentTests(unittest.TestCase):
         files = vm.sources()
         for path in (
             "Cargo.lock", "src/main.rs", "src/cli/install/pug.service",
-            "config.example.toml", "migrations/0001_accounts.sql",
+            "config.example.toml", "migrations/0001_accounts.sql", "src/tasks/storage/schema.sql",
             "src/network/netplan/controller.py", "src/network/netplan/tests.py",
         ):
             self.assertIn(Path(path), files)

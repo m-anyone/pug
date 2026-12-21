@@ -1,3 +1,5 @@
+//! The attached history database is local to this host. Qualify every query
+//! because main.task_run also exists for compatibility with older versions.
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -33,8 +35,8 @@ impl Run {
         // Count the active run toward the quota and protect its result slot
         // even if a long job has accumulated more than 100 skipped triggers.
         sqlx::query(
-            "DELETE FROM task_run WHERE id IN (
-                SELECT id FROM task_run WHERE task_id=?
+            "DELETE FROM history.task_run WHERE id IN (
+                SELECT id FROM history.task_run WHERE task_id=?
                 ORDER BY (status='running') DESC, id DESC LIMIT -1 OFFSET ?)",
         )
         .bind(task_id)
@@ -51,7 +53,7 @@ impl Run {
     ) -> Result<Option<Self>> {
         // Reuse a result only for the same task version, including its timezone.
         Ok(sqlx::query_as(&format!(
-            "SELECT {FIELDS} FROM task_run WHERE request_id=? AND revision=?"
+            "SELECT {FIELDS} FROM history.task_run WHERE request_id=? AND revision=?"
         ))
         .bind(key)
         .bind(base)
@@ -62,9 +64,9 @@ impl Run {
     pub(super) async fn latest(db: &mut SqliteConnection) -> Result<HashMap<i64, Self>> {
         // Newer skipped occurrences must not hide an active process in the UI.
         let rows = sqlx::query_as::<_, Self>(&format!(
-            "SELECT {FIELDS} FROM task_run WHERE id IN (
+            "SELECT {FIELDS} FROM history.task_run WHERE id IN (
                 SELECT COALESCE(MAX(id) FILTER (WHERE status='running'), MAX(id))
-                FROM task_run WHERE task_id IN (SELECT id FROM task) GROUP BY task_id)"
+                FROM history.task_run WHERE task_id IN (SELECT id FROM main.task) GROUP BY task_id)"
         ))
         .fetch_all(db)
         .await?;
@@ -73,7 +75,7 @@ impl Run {
 
     pub(super) async fn last(db: &mut SqliteConnection, id: i64) -> Result<Option<Self>> {
         Ok(sqlx::query_as(&format!(
-            "SELECT {FIELDS} FROM task_run WHERE task_id=? ORDER BY (status='running') DESC, id DESC LIMIT 1"
+            "SELECT {FIELDS} FROM history.task_run WHERE task_id=? ORDER BY (status='running') DESC, id DESC LIMIT 1"
         ))
         .bind(id)
         .fetch_optional(db)
@@ -82,7 +84,7 @@ impl Run {
 
     pub(super) async fn active(db: &mut SqliteConnection, id: i64) -> Result<bool> {
         Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM task_run WHERE task_id=? AND status='running')",
+            "SELECT EXISTS(SELECT 1 FROM history.task_run WHERE task_id=? AND status='running')",
         )
         .bind(id)
         .fetch_one(db)
@@ -93,29 +95,28 @@ impl Run {
 impl Tasks {
     pub(crate) async fn history(&self, task: Option<i64>) -> Result<Vec<Run>> {
         // Filter directly on task_id to use the task_history index.
-        let rows = match task {
-            Some(id) => {
-                sqlx::query_as(&format!(
-                    "SELECT {FIELDS} FROM task_run WHERE task_id=? ORDER BY id DESC LIMIT ?"
+        let rows =
+            match task {
+                Some(id) => sqlx::query_as(&format!(
+                    "SELECT {FIELDS} FROM history.task_run WHERE task_id=? ORDER BY id DESC LIMIT ?"
                 ))
                 .bind(id)
                 .bind(PER_TASK)
                 .fetch_all(&self.db)
-                .await?
-            }
-            None => {
-                sqlx::query_as(&format!(
-                    "SELECT {FIELDS} FROM task_run ORDER BY id DESC LIMIT 30"
-                ))
-                .fetch_all(&self.db)
-                .await?
-            }
-        };
+                .await?,
+                None => {
+                    sqlx::query_as(&format!(
+                        "SELECT {FIELDS} FROM history.task_run ORDER BY id DESC LIMIT 30"
+                    ))
+                    .fetch_all(&self.db)
+                    .await?
+                }
+            };
         Ok(rows)
     }
 
     pub(crate) async fn run(&self, id: i64) -> Result<Run> {
-        sqlx::query_as("SELECT * FROM task_run WHERE id=?")
+        sqlx::query_as("SELECT * FROM history.task_run WHERE id=?")
             .bind(id)
             .fetch_optional(&self.db)
             .await?
@@ -123,7 +124,7 @@ impl Tasks {
     }
 
     pub(super) async fn finish(&self, id: i64, elapsed: i64, result: &Outcome) -> Result<()> {
-        sqlx::query("UPDATE task_run SET status=?, exit_code=?, duration_ms=?, output=? WHERE id=? AND status='running'")
+        sqlx::query("UPDATE history.task_run SET status=?, exit_code=?, duration_ms=?, output=? WHERE id=? AND status='running'")
             .bind(&result.status).bind(result.exit_code).bind(elapsed).bind(&result.output).bind(id)
             .execute(&self.db).await?;
         Ok(())
@@ -131,9 +132,9 @@ impl Tasks {
 
     pub(super) async fn recover(&self) -> Result<()> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
-        // Apply the per-task limit to older databases and restored backups.
+        // Enforce the per-task limit on history imported from older versions.
         let oversized = sqlx::query_scalar::<_, i64>(
-            "SELECT task_id FROM task_run GROUP BY task_id HAVING COUNT(*) > ?",
+            "SELECT task_id FROM history.task_run GROUP BY task_id HAVING COUNT(*) > ?",
         )
         .bind(PER_TASK)
         .fetch_all(&mut *tx)
@@ -143,7 +144,7 @@ impl Tasks {
         }
         // The single service lock guarantees that no in-process worker from
         // the previous server can still publish a result. Never replay scripts.
-        sqlx::query("UPDATE task_run SET status='interrupted', output='Pug 服务重启, 执行结果未知' WHERE status='running'")
+        sqlx::query("UPDATE history.task_run SET status='interrupted', output='Pug 服务重启, 执行结果未知' WHERE status='running'")
             .execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())

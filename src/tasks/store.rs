@@ -146,9 +146,9 @@ impl Tasks {
         if Run::active(&mut tx, id).await? {
             return Err(Error::Busy);
         }
-        // Existing databases store runs without a foreign key. Delete their
-        // output and metadata in the same transaction as the task definition.
-        sqlx::query("DELETE FROM task_run WHERE task_id=?")
+        // SQLite foreign keys are local to each database. Delete the attached
+        // history explicitly in the transaction that removes the task.
+        sqlx::query("DELETE FROM history.task_run WHERE task_id=?")
             .bind(id)
             .execute(&mut *tx)
             .await?;

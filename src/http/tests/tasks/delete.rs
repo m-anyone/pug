@@ -3,7 +3,7 @@ use super::*;
 // Seed completed runs directly so this HTTP test can run on hosts without systemd.
 async fn record_run(db: &Accounts, task: &Value, output: &str) -> Result<String> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO task_run(task_id,name,user,revision,trigger,started_at,status,output)
+        "INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,output)
          VALUES (?,?,'pug-task',?,'manual',unixepoch(),'success',?) RETURNING id",
     )
     .bind(task["id"].as_i64().unwrap())

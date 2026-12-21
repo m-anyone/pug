@@ -15,6 +15,7 @@ def sources(release=False):
     # An allowlist keeps local credentials, databases and build caches on the Mac.
     files = [Path(name) for name in (
         "Cargo.toml", "Cargo.lock", "build.rs", "config.example.toml", "src/cli/install/pug.service",
+        "src/tasks/storage/schema.sql",
     )]
     for root, glob in (("src", "*.rs"), ("tests", "*.rs"), ("migrations", "*.sql"), ("src/network/netplan", "*.py")):
         files.extend(Path(root).rglob(glob))

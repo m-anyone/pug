@@ -1,6 +1,7 @@
 mod backup;
 mod change;
 mod password;
+mod restore;
 mod session;
 mod storage;
 

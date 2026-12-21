@@ -32,9 +32,7 @@ pub(super) fn attach(
 }
 
 pub(super) async fn initialize(pool: &SqlitePool) -> Result<()> {
-    sqlx::query("PRAGMA history.journal_mode=WAL")
-        .execute(pool)
-        .await?;
+    let migrated = crate::tasks::storage::initialize(pool).await?;
     let mut db = pool.acquire().await?;
     // Existing single-file sessions expire on upgrade. The empty original
     // table remains usable by a rolled-back program. A first start also
@@ -52,7 +50,7 @@ pub(super) async fn initialize(pool: &SqlitePool) -> Result<()> {
             .execute(&mut *db)
             .await?;
     }
-    if first_start || legacy {
+    if first_start || migrated || legacy {
         super::backup::compact(&mut db).await?;
     }
     // Create the local schema after compaction so an interrupted upgrade
