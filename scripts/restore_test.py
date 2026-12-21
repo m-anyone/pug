@@ -1,8 +1,10 @@
 """Exercise the real installer on a clean, disposable Linux systemd VM."""
 
+from contextlib import closing
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -13,15 +15,16 @@ ROOT = Path("/opt/pug")
 CLI = Path("/usr/local/bin/pug")
 PROGRAM = Path("/usr/local/lib/pug")
 UNITS = Path("/etc/systemd/system")
+SERVICE = "pug.service"
 TIMER = "pug-reboot.timer"
+REBOOT = "pug-reboot.service"
 WORKSPACE = ARTIFACT.parent
 PRIVATE = Path("/var/lib/private/pug-task")
 LOCAL = Path("/var/lib/pug")
 RUN_DB = LOCAL / "task-runs.db"
 SESSIONS = LOCAL / "sessions.db"
-HOST_FILES = [CLI, PROGRAM, Path("/var/cache/pug"), UNITS / "pug.service",
-              UNITS / TIMER, UNITS / "pug-reboot.service", LOCAL]
-DROP_IN = UNITS / "pug.service.d"
+HOST_FILES = [CLI, PROGRAM, Path("/var/cache/pug"), UNITS / SERVICE,
+              UNITS / TIMER, UNITS / REBOOT, LOCAL]
 
 
 def run(*args, input=None):
@@ -33,31 +36,31 @@ def require_empty_host():
     # dangling links, leftover data and services managed outside /etc.
     if sys.platform != "linux" or os.geteuid() != 0 or not __debug__:
         raise SystemExit("Run with python3 as root on a disposable Linux VM")
-    for path in [ROOT, WORKSPACE, PRIVATE, DROP_IN, *HOST_FILES]:
+    for path in [ROOT, WORKSPACE, PRIVATE, UNITS / f"{SERVICE}.d", UNITS / f"{TIMER}.d", *HOST_FILES]:
         if os.path.lexists(path):
             raise SystemExit(f"Expected a clean VM, found {path}")
     for path in [Path("/etc/passwd"), Path("/etc/group")]:
         if any(line.startswith("pug-task:") for line in path.read_text().splitlines()):
             raise SystemExit(f"Expected a free dynamic user name in {path}")
-    for unit in ["pug.service", TIMER, "pug-reboot.service"]:
+    for unit in [SERVICE, TIMER, REBOOT]:
         state = subprocess.run(["systemctl", "show", "-p", "LoadState", "--value", unit],
                                stdout=subprocess.PIPE)
         if state.stdout.strip() != b"not-found":
             raise SystemExit(f"Expected an unused unit name: {unit}")
 
 
-def check_rollback(binary, port):
-    # Fail after creating the database and service, then retry on a clean host.
-    DROP_IN.mkdir()
-    guard = DROP_IN / "rollback.conf"
+def fail_install_at(unit, binary, *options):
+    # Inject a real systemd activation failure after the installer writes the unit.
+    drop_in = UNITS / f"{unit}.d"
+    drop_in.mkdir()
+    guard = drop_in / "rollback.conf"
     try:
         guard.write_text(f"[Unit]\nAssertPathExists=!{ROOT}/config.toml\n")
-        attempt = subprocess.run([binary, "install", "--port", str(port)], capture_output=True)
-        assert attempt.returncode and b"pug.service" in attempt.stderr, attempt.stderr
-        assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+        attempt = subprocess.run([binary, "install", *options], capture_output=True)
+        assert attempt.returncode and unit.encode() in attempt.stderr, attempt.stderr
     finally:
         guard.unlink(missing_ok=True)
-        DROP_IN.rmdir()
+        drop_in.rmdir()
         run("systemctl", "daemon-reload")
 
 
@@ -90,6 +93,11 @@ def check_portable(*, reboot):
     assert actual == expected, actual
     for path in [ROOT / "config.toml", *data.iterdir()]:
         assert path.is_file() and not path.is_symlink(), path
+    # Read only the stopped main file, without creating a new journal or WAL.
+    uri = (data / "pug.db").as_uri() + "?mode=ro&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert tables == {"_sqlx_migrations", "administrator", "sqlite_sequence", "task"}, tables
 
 
 def local_bytes(db):
@@ -185,7 +193,8 @@ def run_fixture(binary):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    check_rollback(binary, port)
+    fail_install_at(SERVICE, binary, "--port", str(port))
+    assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
     credentials = run(binary, "install", "--port", str(port), "--base-path", "/restore/")
     day = (time.localtime().tm_wday + 3) % 7 + 1
     probe = TaskProbe(port, credentials, day)
@@ -220,6 +229,15 @@ def run_fixture(binary):
     plan = ROOT / "data/reboot.json"
     plan.write_text('[{"time":"04:37","days":[%d],"enabled":true}]' % day)
     original = plan.read_bytes()
+    # Fail a repair after the panel has started. Retry with the same session
+    # and verify the original run and output against the live API.
+    fail_install_at(TIMER, CLI)
+    assert not (UNITS / TIMER).exists() and not (UNITS / REBOOT).exists()
+    assert plan.read_bytes() == original
+    run(CLI, "install")
+    probe.check_local_run(old_run)
+    run("systemctl", "stop", TIMER)
+    run(CLI, "stop")
     check_portable(reboot=True)
     archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
     check_archive(probe, archive)
@@ -256,11 +274,11 @@ def run_fixture(binary):
         assert run(CLI, "username") == username
         assert config_path.read_bytes() == config
         assert plan.read_bytes() == original
-        for unit in ["pug.service", TIMER]:
+        for unit in [SERVICE, TIMER]:
             run("systemctl", "is-active", "--quiet", unit)
             run("systemctl", "is-enabled", "--quiet", unit)
         assert b"04:37:00" in (UNITS / TIMER).read_bytes()
-        assert b"/usr/local/lib/pug/pug scheduled-reboot" in (UNITS / "pug-reboot.service").read_bytes()
+        assert b"/usr/local/lib/pug/pug scheduled-reboot" in (UNITS / REBOOT).read_bytes()
     check_isolation()
     worker = WorkerProbe(probe)
     # Retain the restored task but remove its authorization on this host.
@@ -272,7 +290,7 @@ def run_fixture(binary):
     run(CLI, "stop")
     check_portable(reboot=True)
     check_uninstall_busy("--purge")
-    assert run("systemctl", "show", "-p", "ActiveState", "--value", "pug.service").strip() == b"inactive"
+    assert run("systemctl", "show", "-p", "ActiveState", "--value", SERVICE).strip() == b"inactive"
     worker.finish_offline()
     run(CLI, "start")
     worker.check_result()
