@@ -18,14 +18,17 @@ function Summary({ plans }: { plans: Plan[] }) {
   );
 }
 
-export function Conflict({ latest, discard }: { latest: Schedule; discard: () => void }) {
+export function Conflict({ latest, discard, keep }: { latest: Schedule; discard: () => void; keep: () => void }) {
   return (
     <Alert color="orange" icon={<AlertTriangle size={18} />} title="重启计划或系统时区已更新">
       <Stack gap="sm">
         <Text size="sm">上方保留了你的草稿. 以下是服务器最新计划, 按 {latest.timezone} 执行.</Text>
         <Summary plans={latest.plans} />
-        <Text size="sm">加载最新值会放弃草稿, 请核对后重新编辑.</Text>
-        <Button type="button" size="xs" variant="default" w="fit-content" onClick={discard}>加载最新值</Button>
+        <Text size="sm">保留草稿后再保存, 将按最新时区替换全部计划.</Text>
+        <Group gap="xs">
+          <Button size="xs" variant="default" onClick={discard}>加载最新值</Button>
+          <Button size="xs" variant="light" onClick={keep}>保留草稿</Button>
+        </Group>
       </Stack>
     </Alert>
   );

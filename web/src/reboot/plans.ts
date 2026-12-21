@@ -2,7 +2,7 @@ import { putRevision } from '../api/revision.ts';
 
 export type Plan = { days: number[]; time: string; enabled: boolean };
 export type Change = { revision: string; plans: Plan[] };
-export type Schedule = Change & { timezone: string };
+export type Schedule = Change & { timezone: string; time: number; uptime: number | null };
 export type Draft = { base: Schedule; plans: Plan[] };
 
 export const maxPlans = 32;
@@ -40,12 +40,18 @@ export function validate(plans: Plan[]): string | null {
   return null;
 }
 
-export function edit(base: Schedule, plans: Plan[]): Draft | null {
-  const same = plans.length === base.plans.length && plans.every(({ days, time, enabled }, index) => {
-    const before = base.plans[index];
+export function samePlans(previous: Plan[], plans: Plan[]) {
+  return plans.length === previous.length && plans.every(({ days, time, enabled }, index) => {
+    const before = previous[index];
     return time === before.time && enabled === before.enabled && days.join() === before.days.join();
   });
-  return same ? null : { base, plans };
+}
+
+export function edit(base: Schedule, plans: Plan[]): Draft | null {
+  if (samePlans(base.plans, plans)) return null;
+  // Restoring every control on the empty host also restores the empty schedule.
+  if (base.plans.length === 0 && samePlans([newPlan()], plans)) return null;
+  return { base, plans };
 }
 
 // Plans have no persistent row IDs. Concurrent schedules must be reviewed as a whole.
@@ -58,9 +64,15 @@ export function submission(draft: Draft | null, latest: Schedule): Change | null
   return { revision: draft.base.revision, plans: draft.plans };
 }
 
-export function update(change: Change) {
-  return putRevision('reboot', change, (value): value is Schedule => {
-    const info = value as Partial<Schedule> | undefined;
-    return typeof info?.revision === 'string' && typeof info.timezone === 'string' && Array.isArray(info.plans);
-  });
+export function isSchedule(value: unknown): value is Schedule {
+  const info = value as Partial<Schedule> | undefined;
+  return typeof info?.revision === 'string' && typeof info.timezone === 'string' &&
+    Number.isFinite(info.time) && (info.uptime === null || Number.isFinite(info.uptime)) &&
+    Array.isArray(info.plans) && info.plans.every((plan) =>
+      typeof plan?.enabled === 'boolean' && typeof plan.time === 'string' && Array.isArray(plan.days)) &&
+    !validate(info.plans);
+}
+
+export function update(change: Change, signal?: AbortSignal) {
+  return putRevision('reboot', change, isSchedule, signal);
 }

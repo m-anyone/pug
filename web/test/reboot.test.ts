@@ -4,7 +4,7 @@ import { rebootNow } from '../src/reboot/now.ts';
 import { daysLabel, edit, newPlan, stale, submission, toggleDay, update, validate,
   type Schedule } from '../src/reboot/plans.ts';
 
-const initial: Schedule = { revision: 'r1', plans: [], timezone: 'UTC' };
+const initial: Schedule = { revision: 'r1', plans: [], timezone: 'UTC', time: 1000, uptime: 100 };
 const active = { ...newPlan(), enabled: true, days: [1, 3, 7] };
 
 test('an immediate reboot sends one confirmed POST independent of the schedule', async (t) => {
@@ -45,6 +45,14 @@ test('new plans start disabled and weekdays are Monday to Sunday', () => {
   assert.deepEqual(toggleDay(active.days, 3), [1, 7]);
   assert.deepEqual(toggleDay(active.days, 2), [1, 2, 3, 7]);
   assert.equal(validate([plan]), null);
+});
+
+test('restoring the first form clears its draft while keeping intentional removals', () => {
+  const defaults = newPlan();
+  assert.equal(edit(initial, [defaults]), null);
+  assert.ok(edit(initial, [{ ...defaults, enabled: true }]));
+  assert.ok(edit(initial, [{ ...defaults, days: [1, 2] }]));
+  assert.ok(edit({ ...initial, plans: [defaults] }, []));
 });
 
 test('require a weekday and a valid 24-hour time even when disabled', () => {

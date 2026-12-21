@@ -9,9 +9,10 @@ export async function putRevision<T>(
   endpoint: Endpoint,
   change: { revision: string },
   accepts: (value: unknown) => value is T,
+  signal?: AbortSignal,
 ) {
   try {
-    const current = await request<T>(endpoint, 'PUT', change);
+    const current = await request<T>(endpoint, 'PUT', change, signal);
     return { current, saved: true };
   } catch (error) {
     if (error instanceof ApiError && error.status === 409 && accepts(error.current)) {
