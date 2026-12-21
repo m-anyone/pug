@@ -29,15 +29,18 @@ fn checksum(path: &Path) -> Result<String> {
 
 pub(super) fn ensure_installed(root: &Path) -> Result<()> {
     // Compare versions against the executable that will actually be replaced.
+    let binary = root.join("pug");
     ensure!(
-        std::env::current_exe()?.canonicalize()? == root.join("pug"),
-        "Run the installed /opt/pug/pug executable"
+        std::env::current_exe()?.canonicalize()? == binary.canonicalize()?,
+        "Run the installed {} executable",
+        binary.display()
     );
-    for name in ["cache", "backup"] {
-        let meta = root.join(name).symlink_metadata()?;
+    for path in [root, &root.join("backup")] {
+        let meta = path.symlink_metadata()?;
         ensure!(
             meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o022 == 0,
-            "Unsafe installation directory: {name}"
+            "Unsafe installation directory: {}",
+            path.display()
         );
     }
     Ok(())
@@ -73,14 +76,15 @@ pub(super) async fn activate(
         sha256: checksum(&binary)?,
     };
 
-    // Pin both inodes first. During rollback the candidate is itself backup/pug.
-    fs::hard_link(candidate, &next)?;
+    // Stage a private copy on the program filesystem. /var/cache may be on
+    // another mount and the final rename must stay atomic.
+    fs::copy(candidate, &next)?;
+    File::open(&next)?.sync_all()?;
     fs::hard_link(&binary, &old)?;
     fs::write(&metadata, serde_json::to_vec(&record)?)?;
     File::open(&metadata)?.sync_all()?;
     File::open(stage.path())?.sync_all()?;
 
-    // Both paths must be on the same filesystem. Switching never truncates the running binary.
     fs::rename(&next, &binary)?;
     if let Err(failure) = restart(target).await {
         fs::rename(old, binary)?;
@@ -101,6 +105,26 @@ pub(super) async fn activate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn installed_program_is_independent_of_the_download_cache() -> Result<()> {
+        let program = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        let root = program.path();
+        let binary = root.join("pug");
+        let download = cache.path().join("release");
+        fs::create_dir(root.join("backup"))?;
+        fs::write(&binary, "original")?;
+        fs::write(&download, "verified")?;
+        fs::set_permissions(&download, fs::Permissions::from_mode(0o755))?;
+
+        activate(root, &download, "1.0.0", "2.0.0", async |_| Ok(())).await?;
+        fs::write(&download, "other")?;
+        assert_eq!(fs::read(&binary)?, b"verified");
+        assert_eq!(binary.metadata()?.mode() & 0o777, 0o755);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn backup_is_verified_and_can_be_reactivated() {

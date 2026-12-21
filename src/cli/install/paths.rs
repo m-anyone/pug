@@ -7,11 +7,10 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-use super::super::ROOT;
+use super::super::{BIN, PROGRAM};
 
 pub const UNIT: &str = "/etc/systemd/system/pug.service";
 pub const LINK: &str = "/usr/local/bin/pug";
-pub const BIN: &str = "/opt/pug/pug";
 pub const SERVICE: &str = include_str!("pug.service");
 pub const MARKER: &str = ".pug-install";
 
@@ -81,53 +80,8 @@ fn persist(file: NamedTempFile, path: &Path, mode: u32) -> Result<()> {
     Ok(())
 }
 
-pub fn prepare() -> Result<bool> {
-    let root = Path::new(ROOT);
-    if root.symlink_metadata().is_ok() {
-        check_root(root)?;
-        return Ok(false);
-    }
-    fs::create_dir(root)?;
-    create(&root.join(MARKER), b"Pug\n", 0o600)?;
-    Ok(true)
-}
-
-// Avoid claiming directories or service files belonging to another program.
-pub fn check_root(root: &Path) -> Result<()> {
-    let meta = root.symlink_metadata().context("Pug is not installed")?;
-    ensure!(
-        meta.is_dir()
-            && meta.uid() == 0
-            && meta.mode() & 0o022 == 0
-            && fs::read(root.join(MARKER)).is_ok_and(|m| m == b"Pug\n"),
-        "Unmanaged or unsafe installation directory: {}",
-        root.display()
-    );
-    Ok(())
-}
-
-pub fn verify_installed() -> Result<()> {
-    ensure!(
-        Path::new(BIN).symlink_metadata()?.is_file()
-            && fs::read_link(LINK).is_ok_and(|p| p == Path::new(BIN))
-            && fs::read_to_string(UNIT).is_ok_and(|s| s == SERVICE),
-        "Check the installed executable, CLI link and pug.service before continuing"
-    );
-    Ok(())
-}
-
-pub fn preflight() -> Result<()> {
-    for file in [UNIT, LINK, BIN] {
-        ensure!(
-            Path::new(file).symlink_metadata().is_err(),
-            "Path already in use: {file}"
-        );
-    }
-    Ok(())
-}
-
 pub fn copy_binary() -> Result<()> {
-    let mut dst = NamedTempFile::new_in(ROOT)?;
+    let mut dst = NamedTempFile::new_in(PROGRAM)?;
     std::io::copy(&mut fs::File::open(std::env::current_exe()?)?, &mut dst)?;
     persist(dst, Path::new(BIN), 0o755)
 }
@@ -160,14 +114,16 @@ pub fn remove_empty(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn foreign_files_are_preserved() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        assert!(check_root(dir.path()).is_err());
         let file = dir.path().join("config.toml");
         create(&file, b"user content", 0o600)?;
         assert!(create(&file, b"overwrite", 0o600).is_err());
         assert_eq!(fs::read(file)?, b"user content");
+        std::os::unix::fs::symlink(dir.path().join("absent"), dir.path().join(MARKER))?;
+        assert!(marked(dir.path()).is_err());
         Ok(())
     }
 }

@@ -10,7 +10,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Install Pug and start the service
+    /// Install or repair Pug, restoring saved data and schedules from /opt/pug
     Install {
         /// Listening IP address (default 127.0.0.1)
         #[arg(long)]

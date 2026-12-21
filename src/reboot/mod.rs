@@ -28,8 +28,15 @@ pub struct Conflict(pub Schedule);
 pub struct Invalid;
 
 fn load(path: &Path, timezone: String) -> Result<Schedule> {
-    let plans: Vec<Plan> = match fs::read(path) {
-        Ok(data) => serde_json::from_slice(&data)?,
+    let plans: Vec<Plan> = match path.symlink_metadata() {
+        Ok(meta) => {
+            ensure!(
+                meta.is_file(),
+                "Expected a regular file at {}",
+                path.display()
+            );
+            serde_json::from_slice(&fs::read(path)?)?
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
         Err(e) => return Err(e.into()),
     };
@@ -42,6 +49,16 @@ fn load(path: &Path, timezone: String) -> Result<Schedule> {
         plans,
     })
 }
+
+// Check both unit paths before starting a restored server. The maintenance
+// lock keeps the saved plans stable until the service passes its health check.
+pub fn prepare_restore() -> Result<Vec<Plan>> {
+    let saved = load(Path::new(FILE), system::local_timezone()).context(FILE)?;
+    timer::preflight(&saved.plans)?;
+    Ok(saved.plans)
+}
+
+pub use timer::sync as restore;
 
 pub async fn read() -> Result<Schedule> {
     tokio::task::spawn_blocking(|| {
@@ -93,7 +110,7 @@ fn apply(
 pub fn disarm(purge: bool) -> Result<()> {
     let file = Path::new(FILE);
     // A crash while committing the first plan can leave units without a JSON file.
-    timer::remove()?;
+    timer::sync(&[])?;
     if !purge && file.try_exists()? {
         let mut saved = load(file, system::local_timezone())?;
         for plan in &mut saved.plans {
@@ -143,6 +160,25 @@ pub fn run_due() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restored_plans_require_valid_data_and_a_regular_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("reboot.json");
+        let saved = || load(&path, "Asia/Shanghai".into());
+        assert!(saved()?.plans.is_empty());
+        fs::write(&path, br#"[{"time":"29:00","days":[1],"enabled":true}]"#)?;
+        assert!(saved().is_err());
+        fs::write(&path, br#"[{"time":"03:00","days":[1],"enabled":true}]"#)?;
+        assert_eq!(
+            plan::calendar(&saved()?.plans)?,
+            ["OnCalendar=Mon *-*-* 03:00:00"]
+        );
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&path, &link)?;
+        assert!(load(&link, "UTC".into()).is_err());
+        Ok(())
+    }
+
     #[test]
     fn stale_edits_timezone_changes_and_failed_reloads() -> Result<()> {
         let tmp = tempfile::tempdir()?;

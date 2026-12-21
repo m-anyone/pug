@@ -37,18 +37,52 @@ pub fn write(path: &Path, data: &[u8], mode: u32) -> Result<()> {
 #[derive(Debug, PartialEq)]
 enum Unit {
     Missing,
-    Managed,
+    Managed(Vec<u8>),
     Foreign,
 }
 
-fn inspect(path: &Path) -> Result<Unit> {
-    match path.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Unit::Missing),
-        Err(e) => Err(e.into()),
-        Ok(meta) if meta.is_file() && fs::read(path)?.starts_with(HEADER.as_bytes()) => {
-            Ok(Unit::Managed)
+impl Unit {
+    fn inspect(path: &Path) -> Result<Self> {
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::Missing),
+            Err(e) => Err(e.into()),
+            Ok(meta) if meta.is_file() => {
+                let contents = fs::read(path)?;
+                Ok(if contents.starts_with(HEADER.as_bytes()) {
+                    Self::Managed(contents)
+                } else {
+                    Self::Foreign
+                })
+            }
+            Ok(_) => Ok(Self::Foreign),
         }
-        Ok(_) => Ok(Unit::Foreign),
+    }
+
+    fn managed(&self) -> bool {
+        matches!(self, Self::Managed(_))
+    }
+
+    fn check(path: &Path, required: bool) -> Result<Self> {
+        let unit = Self::inspect(path)?;
+        ensure!(
+            !required || unit != Unit::Foreign,
+            "Unexpected file at {}",
+            path.display()
+        );
+        Ok(unit)
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        matches!(self, Self::Managed(data) if data == text.as_bytes())
+    }
+
+    fn restore(&self, path: &Path) -> Result<()> {
+        match self {
+            Self::Managed(data) => write(path, data, 0o644)?,
+            Self::Missing if Self::inspect(path)?.managed() => fs::remove_file(path)?,
+            _ => {}
+        }
+        Ok(())
     }
 }
 
@@ -59,68 +93,91 @@ fn timer(lines: &[String]) -> String {
     )
 }
 
-pub fn remove() -> Result<()> {
-    let service = Path::new(UNITS).join(SERVICE);
-    let timer_file = Path::new(UNITS).join(TIMER);
-    let has_service = inspect(&service)? == Unit::Managed;
-    let has_timer = inspect(&timer_file)? == Unit::Managed;
-    if has_timer {
-        systemctl(&["disable", "--now", TIMER])?;
-        fs::remove_file(&timer_file)?;
-    }
-    if has_service {
-        systemctl(&["stop", SERVICE])?;
-        fs::remove_file(&service)?;
-    }
-    if has_service || has_timer {
-        systemctl(&["daemon-reload"])?;
+pub fn sync(plans: &[Plan]) -> Result<()> {
+    reconcile(Path::new(UNITS), plans, systemctl)
+}
+
+pub fn preflight(plans: &[Plan]) -> Result<()> {
+    if plans.iter().any(|plan| plan.enabled) {
+        for name in [SERVICE, TIMER] {
+            Unit::check(&Path::new(UNITS).join(name), true)?;
+        }
     }
     Ok(())
 }
 
-pub fn sync(plans: &[Plan]) -> Result<()> {
+fn reconcile(units: &Path, plans: &[Plan], run: impl Fn(&[&str]) -> Result<()>) -> Result<()> {
     let lines = plan::calendar(plans)?;
-    if lines.is_empty() {
-        return remove();
-    }
-    let service = Path::new(UNITS).join(SERVICE);
-    let timer_file = Path::new(UNITS).join(TIMER);
-    for path in [&service, &timer_file] {
-        ensure!(
-            inspect(path)? != Unit::Foreign,
-            "Unexpected file at {}",
-            path.display()
-        );
+    let service = units.join(SERVICE);
+    let timer_file = units.join(TIMER);
+    // Recheck both destinations immediately before changing either one.
+    let old_service = Unit::check(&service, !lines.is_empty())?;
+    let old_timer = Unit::check(&timer_file, !lines.is_empty())?;
+    if lines.is_empty() && !old_service.managed() && !old_timer.managed() {
+        return Ok(());
     }
 
-    let unit = format!(
-        "{HEADER}[Unit]\nDescription=Pug scheduled reboot\n\n[Service]\nType=oneshot\nExecStart=/opt/pug/pug scheduled-reboot\n"
-    );
-    write(&service, unit.as_bytes(), 0o644)?;
-    write(&timer_file, timer(&lines).as_bytes(), 0o644)?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", TIMER])?;
-    systemctl(&["restart", TIMER])?;
-    systemctl(&["is-active", "--quiet", TIMER])
+    let enabled = old_timer.managed() && run(&["is-enabled", "--quiet", TIMER]).is_ok();
+    let active = old_timer.managed() && run(&["is-active", "--quiet", TIMER]).is_ok();
+    let mut activating = false;
+    let result = (|| {
+        if lines.is_empty() {
+            if old_timer.managed() {
+                run(&["disable", "--now", TIMER])?;
+                fs::remove_file(&timer_file)?;
+            }
+            if old_service.managed() {
+                run(&["stop", SERVICE])?;
+                fs::remove_file(&service)?;
+            }
+            return run(&["daemon-reload"]);
+        }
+
+        let unit = format!(
+            "{HEADER}[Unit]\nDescription=Pug scheduled reboot\n\n[Service]\nType=oneshot\nExecStart={} scheduled-reboot\n",
+            crate::cli::BIN
+        );
+        let calendar = timer(&lines);
+        if !old_service.matches(&unit) || !old_timer.matches(&calendar) {
+            write(&service, unit.as_bytes(), 0o644)?;
+            write(&timer_file, calendar.as_bytes(), 0o644)?;
+            run(&["daemon-reload"])?;
+        } else if enabled && active {
+            return Ok(());
+        }
+        activating = true;
+        run(&["enable", TIMER])?;
+        run(&["restart", TIMER])?;
+        run(&["is-active", "--quiet", TIMER])
+    })();
+
+    // The target may have had no timer, or used the legacy executable path.
+    if let Err(error) = result {
+        let rollback = || {
+            // Complete the independent cleanup steps even if systemd is down.
+            let stop = (activating && !active).then(|| run(&["stop", TIMER]));
+            let disable = (activating && !enabled).then(|| run(&["disable", TIMER]));
+            let service_result = old_service.restore(&service);
+            let timer_result = old_timer.restore(&timer_file);
+            let reload = run(&["daemon-reload"]);
+            stop.transpose()?;
+            disable.transpose()?;
+            service_result?;
+            timer_result?;
+            reload?;
+            if enabled {
+                run(&["enable", TIMER])?;
+            }
+            if active {
+                run(&["restart", TIMER])?;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        rollback().with_context(|| format!("Cannot restore reboot units after: {error:#}"))?;
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn external_units_are_never_claimed() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join(TIMER);
-        assert_eq!(inspect(&path)?, Unit::Missing);
-        write(&path, b"[Unit]", 0o644)?;
-        assert_eq!(inspect(&path)?, Unit::Foreign);
-        let text = timer(&["OnCalendar=Tue *-*-* 04:00:00".into()]);
-        write(&path, text.as_bytes(), 0o644)?;
-        assert_eq!(inspect(&path)?, Unit::Managed);
-        let link = dir.path().join(SERVICE);
-        std::os::unix::fs::symlink(&path, &link)?;
-        assert_eq!(inspect(&link)?, Unit::Foreign);
-        assert!(text.contains("Persistent=false"));
-        Ok(())
-    }
-}
+mod tests;

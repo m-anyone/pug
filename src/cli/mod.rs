@@ -12,6 +12,10 @@ use clap::{CommandFactory, Parser};
 
 use crate::{auth::Accounts, config::Config, http, update};
 
+pub(crate) use install::private_dir;
+pub(crate) const PROGRAM: &str = "/usr/local/lib/pug";
+pub(crate) const BIN: &str = "/usr/local/lib/pug/pug";
+pub(crate) const CACHE: &str = "/var/cache/pug";
 pub(crate) const ROOT: &str = "/opt/pug";
 const CONFIG: &str = "/opt/pug/config.toml";
 const DATABASE: &str = "/opt/pug/data/pug.db";

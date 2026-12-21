@@ -15,7 +15,11 @@ use reqwest::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::{VERSION, cli::ROOT, config::Http};
+use crate::{
+    VERSION,
+    cli::{CACHE, PROGRAM, private_dir},
+    config::Http,
+};
 pub use service::wait_ready;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -106,7 +110,7 @@ fn confirm(version: &str) -> Result<bool> {
 
 pub async fn install(client: &Client, http: &Http) -> Result<()> {
     require_enabled()?;
-    let root = Path::new(ROOT);
+    let root = Path::new(PROGRAM);
     switch::ensure_installed(root)?;
     let update = check(client).await?;
     if !update.available {
@@ -123,7 +127,7 @@ pub async fn install(client: &Client, http: &Http) -> Result<()> {
 }
 
 pub async fn rollback(http: &Http) -> Result<()> {
-    let root = Path::new(ROOT);
+    let root = Path::new(PROGRAM);
     switch::ensure_installed(root)?;
     let backup = root.join("backup");
     let version = switch::previous(&backup)?;
@@ -145,13 +149,15 @@ async fn apply(
     // this short-lived CLI must finish its health check or recover the previous binary.
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut hangup = signal(SignalKind::hangup())?;
-    let cache = root.join("cache");
     let backup = root.join("backup/pug");
     let download;
     let candidate = if let Some((client, asset)) = release {
+        // The OS can purge /var/cache independently of the installed program.
+        let cache = Path::new(CACHE);
+        private_dir(cache)?;
         println!("Downloading and verifying Pug {target}...");
         download = tokio::select! {
-            result = assets::download(client, asset, target, &cache) => result?,
+            result = assets::download(client, asset, target, cache) => result?,
             _ = interrupt.recv() => bail!("Download cancelled"),
             _ = hangup.recv() => bail!("Terminal disconnected"),
         };
