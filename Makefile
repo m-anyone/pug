@@ -6,7 +6,7 @@ export VM ?= pug-dev
 NODE = . "$${NVM_DIR:-$$HOME/.nvm}/nvm.sh" && nvm use --silent 24
 VM_TASK = python3 -B scripts/dev.py
 
-.PHONY: help dev dev-web dev-server test test-web test-linux build-web build deploy
+.PHONY: help dev dev-web dev-server test test-web test-restore test-linux build-web build deploy
 
 help:
 	@printf '%s\n' \
@@ -14,6 +14,7 @@ help:
 	  'make dev-web     Vite on 127.0.0.1:19527' \
 	  'make dev-server  Ubuntu backend forwarded to 127.0.0.1:19528' \
 	  'make test        Local Rust, workflow and web tests' \
+	  'make test-restore  Local recovery regression tests' \
 	  'make test-linux  Rust tests on the Ubuntu VM' \
 	  'make build-web   Build web/dist locally' \
 	  'make build       Build a Linux executable on the Ubuntu VM' \
@@ -38,6 +39,9 @@ test: test-web
 
 test-web: web/node_modules/.package-lock.json
 	@$(NODE) && npm --prefix web test
+
+test-restore:
+	cargo test --locked -- restore auth::session:: auth::tests::cli_reset cli::install:: tasks::tests::history:: reboot::timer:: update::switch::
 
 build-web: web/node_modules/.package-lock.json
 	@$(NODE) && npm --prefix web run build

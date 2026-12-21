@@ -68,7 +68,8 @@ pub async fn run() -> Result<()> {
                 .with_ansi(false)
                 .init();
             ensure!(Path::new(DATABASE).is_file(), "Run pug install first");
-            let db = Accounts::open(Path::new(DATABASE), true).await?;
+            let history = install::local::prepare()?;
+            let db = Accounts::with_local(Path::new(DATABASE), &history).await?;
             db.username().await?;
             http::serve(cfg, db).await?;
         }
@@ -101,7 +102,7 @@ pub async fn run() -> Result<()> {
         Command::Username | Command::ResetUsername | Command::ResetPassword => {
             let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
-            let db = Accounts::open(Path::new(DATABASE), false).await?;
+            let db = Accounts::portable(Path::new(DATABASE), false).await?;
             match command {
                 Command::Username => println!("{}", db.username().await?),
                 Command::ResetUsername => prompt::reset_username(&db).await?,

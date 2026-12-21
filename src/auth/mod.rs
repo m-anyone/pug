@@ -1,5 +1,6 @@
 mod change;
 mod password;
+mod storage;
 
 use std::{path::Path, time::Duration};
 
@@ -24,14 +25,39 @@ impl Accounts {
         &self.0
     }
 
-    pub async fn open(file: &Path, initialize: bool) -> Result<Self> {
+    // Every test database has its own host-local files.
+    #[cfg(test)]
+    pub(crate) async fn open(file: &Path, initialize: bool) -> Result<Self> {
+        if !initialize {
+            return Self::portable(file, false).await;
+        }
+        Self::with_local(file, &file.with_extension("task-runs.db")).await
+    }
+
+    pub(crate) async fn with_local(file: &Path, history: &Path) -> Result<Self> {
+        let db = Self::connect(file, true, Some(history)).await?;
+        sqlx::query("PRAGMA history.journal_mode=WAL")
+            .execute(&db.0)
+            .await?;
+        Ok(db)
+    }
+
+    // Account-only CLI operations and initial setup need only the portable file.
+    pub(crate) async fn portable(file: &Path, initialize: bool) -> Result<Self> {
+        Self::connect(file, initialize, None).await
+    }
+
+    async fn connect(file: &Path, initialize: bool, local: Option<&Path>) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(file)
             .create_if_missing(initialize)
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(5));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
+        let mut pool = SqlitePoolOptions::new().max_connections(4);
+        if let Some(history) = local {
+            pool = storage::attach(pool, history)?;
+        }
+        let pool = pool
             .connect_with(options)
             .await
             .with_context(|| format!("Cannot open {}", file.display()))?;

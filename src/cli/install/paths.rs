@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     io::Write,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::Path,
 };
 use tempfile::NamedTempFile;
@@ -13,7 +13,57 @@ pub const UNIT: &str = "/etc/systemd/system/pug.service";
 pub const LINK: &str = "/usr/local/bin/pug";
 pub const BIN: &str = "/opt/pug/pug";
 pub const SERVICE: &str = include_str!("pug.service");
-const MARKER: &str = ".pug-install";
+pub const MARKER: &str = ".pug-install";
+
+// Inspect the entry itself. A dangling symlink also occupies an install path.
+pub fn exists(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).with_context(|| path.display().to_string()),
+    }
+}
+
+fn check(path: &Path, directory: bool) -> Result<()> {
+    let meta = path
+        .symlink_metadata()
+        .with_context(|| path.display().to_string())?;
+    // All production callers run as root. Validate every component inside the
+    // restored tree before SQLite or a cleanup operation can follow a link.
+    let expected_type = if directory {
+        meta.is_dir()
+    } else {
+        meta.is_file()
+    };
+    ensure!(
+        expected_type && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0,
+        "Unsafe Pug path: {}. Check owner, type and permissions",
+        path.display()
+    );
+    Ok(())
+}
+
+pub fn check_dir(path: &Path) -> Result<()> {
+    check(path, true)
+}
+
+pub fn check_file(path: &Path) -> Result<()> {
+    check(path, false)
+}
+
+pub fn marked(dir: &Path) -> Result<bool> {
+    let path = dir.join(MARKER);
+    if !exists(&path)? {
+        return Ok(false);
+    }
+    check_file(&path)?;
+    ensure!(
+        fs::read(&path)? == b"Pug\n",
+        "Unexpected file at {}",
+        path.display()
+    );
+    Ok(true)
+}
 
 pub fn create(path: &Path, content: &[u8], mode: u32) -> Result<()> {
     // A partial write must never occupy an installation path or replace an existing file.
@@ -82,19 +132,29 @@ pub fn copy_binary() -> Result<()> {
     persist(dst, Path::new(BIN), 0o755)
 }
 
-pub fn private_dir(name: &str) -> Result<()> {
-    let path = Path::new(ROOT).join(name);
-    if !path.try_exists()? {
-        fs::create_dir(&path)?;
+pub fn private_dir(path: &Path) -> Result<()> {
+    if !exists(path)? {
+        fs::DirBuilder::new().mode(0o700).create(path)?;
     }
-    let meta = path.symlink_metadata()?;
-    ensure!(
-        meta.is_dir() && meta.uid() == 0,
-        "Unsafe directory: {}",
-        path.display()
-    );
+    check_dir(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     Ok(())
+}
+
+// A data volume can remain mounted after purge. Leave unrelated entries intact.
+pub fn remove_empty(path: &Path) -> Result<()> {
+    match fs::remove_dir(path) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::ResourceBusy
+            ) =>
+        {
+            println!("Kept directory {}", path.display());
+            Ok(())
+        }
+        other => Ok(other?),
+    }
 }
 
 #[cfg(test)]

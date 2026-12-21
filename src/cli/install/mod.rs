@@ -1,3 +1,4 @@
+pub(crate) mod local;
 mod paths;
 use super::{
     Accounts, CONFIG, DATABASE, ROOT, config, lock,
@@ -94,12 +95,12 @@ impl Changes {
         println!("Installing Pug {VERSION} in {ROOT}...");
         for dir in ["data", "backup", "cache"] {
             let exists = Path::new(ROOT).join(dir).try_exists()?;
-            paths::private_dir(dir)?;
+            paths::private_dir(&Path::new(ROOT).join(dir))?;
             if !exists {
                 self.dirs.push(dir)
             }
         }
-        let db = Accounts::open(Path::new(DATABASE), true).await?;
+        let db = Accounts::portable(Path::new(DATABASE), true).await?;
         let account = db.initialize().await?;
         db.close().await;
         paths::copy_binary()?;
@@ -175,7 +176,8 @@ pub async fn uninstall(purge: bool) -> Result<()> {
     }
     if purge {
         println!(
-            "Delete Pug configuration, accounts, tasks and backups?\n{CONFIG}\n{ROOT}/data\n{ROOT}/backup\n{ROOT}/cache"
+            "Delete Pug configuration, accounts, tasks, backups and local history?\n{CONFIG}\n{ROOT}/data\n{ROOT}/backup\n{ROOT}/cache\nLocal history in {}",
+            local::DIR
         );
         if !matches!(
             prompt::line("Continue? [y/N] ")?
@@ -191,7 +193,7 @@ pub async fn uninstall(purge: bool) -> Result<()> {
     }
     let _service = lock::service()?;
     if !purge && Path::new(DATABASE).try_exists()? {
-        let db = Accounts::open(Path::new(DATABASE), false).await?;
+        let db = Accounts::portable(Path::new(DATABASE), false).await?;
         crate::tasks::disarm(db.pool()).await?;
         db.close().await;
     }
@@ -210,6 +212,7 @@ pub async fn uninstall(purge: bool) -> Result<()> {
         }
     }
     if purge {
+        local::purge()?;
         fs::remove_file(CONFIG)?;
         fs::remove_dir_all(Path::new(ROOT).join("data"))?;
         clean_root()?;
