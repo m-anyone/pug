@@ -74,6 +74,8 @@ make dev
 
 账号和会话共用 `/opt/pug/data/pug.db`. CLI 和 Web 服务通过 `/run/pug-maintenance.lock` 协调维护操作, 通过 `/run/pug-service.lock` 保证单实例运行.
 
+在设置页的"账号与密码"中输入当前密码, 可以单独或同时修改用户名和密码. 新密码留空时保留原密码. 保存成功后, 所有设备都需要重新登录.
+
 ### 实时状态和并发编辑
 
 [状态采集器](../src/system/monitor.rs) 每 2 秒通过 SSE 推送一次快照, [前端](../web/src/status/history.ts) 保留最近 60 秒的趋势. 通过反向代理联调时, 保留完整的子路径并关闭 SSE 响应缓冲.

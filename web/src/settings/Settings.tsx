@@ -5,6 +5,7 @@ import { ApiError, request } from '../api/client';
 import type { Release } from '../api/types';
 import { Failure, Pending } from '../shared/Feedback';
 import shared from '../shared/shared.module.css';
+import { AccountForm } from './AccountForm';
 import { canCheckUpdates, type VersionInfo } from './version';
 
 function Result({ release }: { release: Release }) {
@@ -28,7 +29,7 @@ function Result({ release }: { release: Release }) {
   );
 }
 
-export function Settings() {
+export default function Settings({ username, onAccountUpdated }: { username: string; onAccountUpdated: () => void }) {
   const current = useQuery({
     queryKey: ['version'],
     queryFn: ({ signal }) => request<VersionInfo>('version', 'GET', undefined, signal),
@@ -40,26 +41,29 @@ export function Settings() {
   return (
     <>
       <div className={shared.pageHeader}><h1>设置</h1></div>
-      <section className={shared.panel} style={{ maxWidth: 680 }}>
-        {current.isPending ? <Pending /> : current.error ? <Failure error={current.error} retry={current.refetch} /> : (
-          <Stack gap={22}>
-            <Group justify="space-between">
-              <div>
-                <Text size="sm" c="var(--muted)">当前版本</Text>
-                <Text fw={750} size="xl" mt={4}>Pug {current.data.version}</Text>
-              </div>
-              {enabled ? (
-                <Button leftSection={<RefreshCw size={15} />} onClick={() => check.mutate()}
-                  loading={check.isPending}>检查更新</Button>
-              ) : <Text size="sm" c="var(--muted)">开发版已停用在线更新</Text>}
-            </Group>
-            {enabled && (check.error instanceof ApiError && check.error.status === 404
-              ? <Text size="sm" c="var(--muted)" role="status">{check.error.message}</Text>
-              : check.error && <Failure error={check.error} />)}
-            {enabled && check.data && <Result release={check.data} />}
-          </Stack>
-        )}
-      </section>
+      <Stack gap="lg" maw={680}>
+        <AccountForm key={username} username={username} onSaved={onAccountUpdated} />
+        <section className={shared.panel}>
+          {current.isPending ? <Pending /> : current.error ? <Failure error={current.error} retry={current.refetch} /> : (
+            <Stack gap={22}>
+              <Group justify="space-between">
+                <div>
+                  <Text size="sm" c="var(--muted)">当前版本</Text>
+                  <Text fw={750} size="xl" mt={4}>Pug {current.data.version}</Text>
+                </div>
+                {enabled ? (
+                  <Button leftSection={<RefreshCw size={15} />} onClick={() => check.mutate()}
+                    loading={check.isPending}>检查更新</Button>
+                ) : <Text size="sm" c="var(--muted)">开发版已停用在线更新</Text>}
+              </Group>
+              {enabled && (check.error instanceof ApiError && check.error.status === 404
+                ? <Text size="sm" c="var(--muted)" role="status">{check.error.message}</Text>
+                : check.error && <Failure error={check.error} />)}
+              {enabled && check.data && <Result release={check.data} />}
+            </Stack>
+          )}
+        </section>
+      </Stack>
     </>
   );
 }

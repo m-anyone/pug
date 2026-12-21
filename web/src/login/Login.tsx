@@ -8,7 +8,7 @@ import { Brand } from '../shared/Brand';
 import { Illustration } from './Illustration';
 import styles from './login.module.css';
 
-export default function Login() {
+export default function Login({ accountUpdated }: { accountUpdated: boolean }) {
   const client = useQueryClient();
   useEffect(() => { document.title = '登录 · Pug'; }, []);
 
@@ -33,6 +33,9 @@ export default function Login() {
         </div>
         <form className={styles.form} onSubmit={submit}>
           <h1>登录面板</h1>
+          {accountUpdated && login.isIdle && (
+            <Alert color="green" role="status">账号信息已更新, 请重新登录</Alert>
+          )}
           <TextInput name="username" required withAsterisk={false} autoComplete="username"
             label="用户名" placeholder="输入用户名" size="md"
             leftSection={<UserRound size={17} />} />
