@@ -1,4 +1,5 @@
 mod account;
+mod reboot;
 
 use super::*;
 use anyhow::Result;

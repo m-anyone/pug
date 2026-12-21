@@ -7,7 +7,7 @@ pub(crate) use settings::ACCESS as SETTINGS_LOCK;
 pub use settings::{Conflict, Settings, apply, read};
 pub use snapshot::Snapshot;
 
-fn unix_time() -> u64 {
+pub(crate) fn unix_time() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

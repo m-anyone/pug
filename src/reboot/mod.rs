@@ -104,6 +104,20 @@ pub fn disarm(purge: bool) -> Result<()> {
     Ok(())
 }
 
+fn request_reboot() -> Result<()> {
+    // Wait for systemd to accept the request, then let it shut down Pug.
+    timer::systemctl(&["--no-block", "reboot"])
+}
+
+pub async fn now() -> Result<()> {
+    tokio::task::spawn_blocking(|| {
+        // Share the maintenance lock with scheduled reboots and configuration writes.
+        let _lock = cli::lock::maintenance()?;
+        request_reboot()
+    })
+    .await?
+}
+
 pub fn run_due() -> Result<()> {
     ensure!(
         std::env::var_os("INVOCATION_ID").is_some(),
@@ -121,13 +135,7 @@ pub fn run_due() -> Result<()> {
     let text = std::str::from_utf8(&output.stdout)?.trim();
     let (day, clock) = text.split_once(' ').context("Invalid system time")?;
     if plan::due(&saved.plans, day.parse()?, clock) {
-        ensure!(
-            Command::new("/usr/bin/systemctl")
-                .args(["--no-block", "reboot"])
-                .status()?
-                .success(),
-            "Reboot request failed"
-        );
+        request_reboot()?;
     }
     Ok(())
 }

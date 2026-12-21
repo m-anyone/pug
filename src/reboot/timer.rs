@@ -10,7 +10,7 @@ const TIMER: &str = "pug-reboot.timer";
 const HEADER: &str = "# Managed by Pug. Edit schedules in the panel.\n";
 const UNITS: &str = "/etc/systemd/system";
 
-fn systemctl(args: &[&str]) -> Result<()> {
+pub(super) fn systemctl(args: &[&str]) -> Result<()> {
     let result = Command::new("/usr/bin/systemctl").args(args).output()?;
     ensure!(
         result.status.success(),

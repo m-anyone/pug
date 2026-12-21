@@ -61,6 +61,17 @@ impl IntoResponse for ApiError {
 }
 
 fn router(config: &Config, db: Accounts) -> anyhow::Result<Router> {
+    router_with_reboot(config, db, crate::reboot::now)
+}
+
+fn router_with_reboot<F>(
+    config: &Config,
+    db: Accounts,
+    reboot_now: fn() -> F,
+) -> anyhow::Result<Router>
+where
+    F: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
     let base = &config.http.base_path;
     let state = Arc::new(Services {
         db,
@@ -77,6 +88,10 @@ fn router(config: &Config, db: Accounts) -> anyhow::Result<Router> {
         .route("/account", put(account::save))
         .route("/status", get(status))
         .route("/reboot", get(reboot::get).put(reboot::save))
+        .route(
+            "/reboot/now",
+            post(move |session, input| reboot::now(session, input, reboot_now)),
+        )
         .route("/reboot/history", get(reboot::history))
         .route("/system", get(settings::get).put(settings::save))
         .route("/version", get(version))
