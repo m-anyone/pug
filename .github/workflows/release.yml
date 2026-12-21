@@ -13,7 +13,8 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'mebtte/pug' && github.event.created
+    # Gate every job before GitHub allocates a runner or expands the build matrix.
+    if: &upstream_release github.repository == 'mebtte/pug' && github.event.created
     strategy:
       matrix:
         include:
@@ -53,6 +54,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: *upstream_release
     needs: build
     runs-on: ubuntu-24.04
     permissions:

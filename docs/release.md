@@ -1,6 +1,6 @@
 # 发布 Pug
 
-上游仓库为 `mebtte/pug`. 新建格式为 `x.y.z` 的 Git tag 时, [Release 工作流](../.github/workflows/release.yml) 从标签注入 `PUG_VERSION`, 在对应架构的 Ubuntu runner 上执行测试并编译. 本地构建默认使用 Cargo.toml 中的版本号.
+[Release 工作流](../.github/workflows/release.yml) 的构建和发布任务仅在上游仓库 `mebtte/pug` 新建 `x.y.z` 格式的 Git tag 时执行. 工作流从标签注入 `PUG_VERSION`, 在对应架构的 Ubuntu runner 上执行测试并编译. 本地构建默认使用 Cargo.toml 中的版本号.
 
 ## 首次配置
 
