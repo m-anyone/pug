@@ -51,17 +51,21 @@ class TaskProbe:
         finally:
             connection.close()
 
-    def execute(self):
-        task = self.request(self.task)
-        assert all(task[key] == value for key, value in self.definition.items())
-        assert task["last"] is None and not self.request("tasks/runs")
-        assert not ARTIFACT.exists()
-        job = self.request(self.task + "/run", {"revision": task["revision"]})
+    def run_task(self, task):
+        job = self.request(f"tasks/{task['id']}/run", {"revision": task["revision"]})
         deadline = time.monotonic() + 30
         while job["status"] == "running" and time.monotonic() < deadline:
             time.sleep(0.2)
             job = self.request(f"tasks/runs/{job['id']}")
         assert job["status"] == "success", job
+        return job
+
+    def execute(self):
+        task = self.request(self.task)
+        assert all(task[key] == value for key, value in self.definition.items())
+        assert task["last"] is None and not self.request("tasks/runs")
+        assert not ARTIFACT.exists()
+        job = self.run_task(task)
         self.output = job["output"]
         assert re.fullmatch(r"pug-restore-[0-9a-f-]{36}\n", self.output), job
         assert self.output.strip() not in self.definition["code"]
@@ -73,6 +77,39 @@ class TaskProbe:
         assert self.request(self.task)["last"]["id"] == run_id
         assert self.request(f"tasks/runs/{run_id}")["output"] == self.output
         assert ARTIFACT.read_bytes() == b"result\n"
+
+
+class RootProbe:
+    def __init__(self, probe):
+        self.probe = probe
+        self.request = probe.request
+        # Reuse the distant weekly schedule. Only inspect the script's identity
+        # and working directory, leaving the privileged home directory untouched.
+        self.definition = {**probe.definition, "name": "root probe", "user": "root",
+                           "code": 'set -eu\ntest "$HOME" -ef .\nid -u\nid -g'}
+        info = self.request("tasks")
+        assert "root" not in info["users"]
+        self.body = {"timezone": info["timezone"], "task": self.definition}
+        self.request("tasks", self.body, expected=422)
+
+    def save(self):
+        saved = self.request("tasks", self.body)
+        self.task = f"tasks/{saved['id']}"
+
+    def execute(self):
+        assert self.request("tasks")["users"] == ["root", "pug-task"]
+        task = self.request(self.task)
+        assert all(task[key] == value for key, value in self.definition.items())
+        assert task["last"] is None
+        job = self.probe.run_task(task)
+        assert job["user"] == "root" and job["output"] == "0\n0\n", job
+
+    def check_revoked(self):
+        assert "root" not in self.request("tasks")["users"]
+        task = self.request(self.task)
+        assert task["user"] == "root" and task["last"]["status"] == "success"
+        self.request(self.task + "/run", {"revision": task["revision"]}, expected=422)
+        assert self.request(self.task)["last"] == task["last"]
 
 
 class WorkerProbe:

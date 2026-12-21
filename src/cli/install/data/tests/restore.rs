@@ -32,7 +32,7 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     let config = root.join("config.toml");
     paths::create(
         &config,
-        b"[http]\nport = 18500\nbase_path = \"/ops/\"\n",
+        b"[http]\nport = 18500\nbase_path = \"/ops/\"\n[tasks]\nusers = [\"root\"]\n",
         0o600,
     )?;
     let reboot = [reboot::Plan {
@@ -61,9 +61,9 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
         .save(&token, None, task("echo before", false), &zone, None)
         .await?;
     let edit = Some((first.id, first.revision.as_str()));
-    let saved = tasks
-        .save(&token, edit, task("echo after", true), &zone, None)
-        .await?;
+    let mut updated = task("echo after", true);
+    updated.user = "root".into();
+    let saved = tasks.save(&token, edit, updated, &zone, None).await?;
     let disabled = tasks
         .save(&token, None, task("echo paused", false), &zone, None)
         .await?;
@@ -129,6 +129,7 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     let config = Config::load(&dest.join("config.toml"))?;
     assert_eq!(config.http.port, 18500);
     assert_eq!(config.http.base_path.as_str(), "/ops/");
+    assert_eq!(config.tasks.users, ["root"]);
     let plans: Vec<reboot::Plan> =
         serde_json::from_slice(&fs::read(dest.join("data/reboot.json"))?)?;
     assert_eq!(plans, reboot);
@@ -146,8 +147,11 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     assert_eq!(restored.username().await?, "operator");
     assert!(restored.login("operator", password).await?.is_some());
     let tasks = Tasks::new(restored.pool(), &config.tasks);
+    assert_eq!(tasks.users(), ["root", "pug-task"]);
     let current = tasks.get(first.id).await?;
-    assert_eq!(current.task, task("echo after", true));
+    let mut expected = task("echo after", true);
+    expected.user = "root".into();
+    assert_eq!(current.task, expected);
     assert_eq!(current.revision, saved.revision);
     assert!(!current.next.is_empty());
     assert_eq!(

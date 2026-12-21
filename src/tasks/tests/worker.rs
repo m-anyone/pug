@@ -27,6 +27,53 @@ fn launch_failure() -> Outcome {
 }
 
 #[tokio::test]
+async fn restored_root_task_requires_a_current_grant_at_dispatch() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Accounts::open(&dir.path().join("pug.db"), true).await?;
+    let (name, password) = db.initialize().await?.unwrap();
+    let token = db.login(&name, password).await?.unwrap();
+    let granted = Tasks::new(
+        db.pool(),
+        &config::Tasks {
+            users: vec!["root".into()],
+        },
+    );
+    let mut definition = example();
+    definition.user = "root".into();
+    let zone = system::local_timezone();
+    let task = granted.save(&token, None, definition, &zone, None).await?;
+
+    // The portable definition survives removal of root from the host config.
+    let revoked = Tasks::new(db.pool(), &config::Tasks::default());
+    let manual = Trigger::Manual(&token, None);
+    assert!(matches!(
+        revoked.claim(task.id, &task.revision, manual).await,
+        Err(Error::Invalid(_))
+    ));
+    sqlx::query("UPDATE task SET saved_minute=0")
+        .execute(db.pool())
+        .await?;
+    let (run, launch) = loop {
+        let now = system::unix_time() as i64;
+        if let Some(claim) = revoked
+            .claim(task.id, &task.revision, Trigger::Scheduled(now))
+            .await?
+        {
+            break claim;
+        }
+        assert_ne!(now / 60, system::unix_time() as i64 / 60);
+    };
+    assert!(!launch);
+    assert_eq!(run.status, "skipped");
+    assert_eq!(revoked.get(task.id).await?.task, task.task);
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM history.task_worker")
+        .fetch_one(db.pool())
+        .await?;
+    assert_eq!(pending, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn one_worker_takes_the_snapshot_and_publishes_during_recovery() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("pug.db");

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from restore_tasks import ARTIFACT, TaskProbe, WorkerProbe
+from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
 
 ROOT = Path("/opt/pug")
 CLI = Path("/usr/local/bin/pug")
@@ -196,8 +196,16 @@ def run_fixture(binary):
         probe.request("network/wifi", {"name": name, "action": "reconnect",
                       "enabled": False, "minutes": 15}, expected=204)
     old_run = probe.execute()
+    root = RootProbe(probe)
+    config_path = ROOT / "config.toml"
+    defaults = config_path.read_bytes()
+    assert defaults.count(b"\nusers = []\n") == 1
+    config = defaults.replace(b"\nusers = []\n", b'\nusers = ["root"]\n')
+    config_path.write_bytes(config)
     run(CLI, "restart")
     probe.check_local_run(old_run)
+    root.save()
+    root.execute()
     assert check_network(probe, profiles) == profiles
     run(CLI, "install")
     probe.check_local_run(old_run)
@@ -206,7 +214,7 @@ def run_fixture(binary):
     username = run(CLI, "username")
     run(CLI, "stop")
     check_portable(reboot=False)
-    config = (ROOT / "config.toml").read_bytes()
+    assert config_path.read_bytes() == config
     # Exercise timer installation with a date several days in the future.
     plan = ROOT / "data/reboot.json"
     plan.write_text('[{"time":"04:37","days":[%d],"enabled":true}]' % day)
@@ -236,6 +244,7 @@ def run_fixture(binary):
             probe.request("session", expected=401)
             probe.sign_in()
             new_run = probe.execute()
+            root.execute()
             # A new host may reuse the first run's numeric ID.
             assert probe.output != old_output
         else:
@@ -243,7 +252,7 @@ def run_fixture(binary):
         assert check_network(probe) == profiles
         assert CLI.readlink() == PROGRAM / "pug"
         assert run(CLI, "username") == username
-        assert (ROOT / "config.toml").read_bytes() == config
+        assert config_path.read_bytes() == config
         assert plan.read_bytes() == original
         for unit in ["pug.service", TIMER]:
             run("systemctl", "is-active", "--quiet", unit)
@@ -252,7 +261,10 @@ def run_fixture(binary):
         assert b"/usr/local/lib/pug/pug scheduled-reboot" in (UNITS / "pug-reboot.service").read_bytes()
     check_isolation()
     worker = WorkerProbe(probe)
+    # Retain the restored task but remove its authorization on this host.
+    config_path.write_bytes(defaults)
     run(CLI, "restart")
+    root.check_revoked()
     check_uninstall_busy()
     worker.check_restart()
     run(CLI, "stop")

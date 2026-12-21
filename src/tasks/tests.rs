@@ -206,11 +206,22 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
 #[tokio::test]
 #[ignore = "requires root and systemd in a disposable development VM"]
 async fn scheduled_script_publishes_a_single_result() -> anyhow::Result<()> {
+    check_scheduled_script("pug-task", "echo example", "example\n").await?;
+    check_scheduled_script("root", "id -u; id -g", "0\n0\n").await
+}
+
+#[cfg(target_os = "linux")]
+async fn check_scheduled_script(user: &str, code: &str, expected: &str) -> anyhow::Result<()> {
     use std::time::Duration;
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;
-    let tasks = Tasks::new(db.pool(), &config::Tasks::default());
+    let config = config::Tasks {
+        users: vec!["root".into()],
+    };
+    let tasks = Tasks::new(db.pool(), &config);
     let mut task = example();
+    task.user = user.into();
+    task.code = code.into();
     task.plans.push(task.plans[0].clone());
     let zone = system::local_timezone();
     let now = system::unix_time() as i64;
@@ -238,8 +249,9 @@ async fn scheduled_script_publishes_a_single_result() -> anyhow::Result<()> {
     assert_eq!(history.len(), 1);
     let run = tasks.run(history[0].id).await?;
     assert_eq!(run.trigger, "scheduled");
+    assert_eq!(run.user, user);
     assert_eq!(run.status, "success", "{:?}", run.output);
     assert_eq!(run.exit_code, Some(0));
-    assert_eq!(run.output.as_deref(), Some("example\n"));
+    assert_eq!(run.output.as_deref(), Some(expected));
     Ok(())
 }
