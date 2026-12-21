@@ -196,6 +196,7 @@ def run_fixture(binary):
         probe.request("network/wifi", {"name": name, "action": "reconnect",
                       "enabled": False, "minutes": 15}, expected=204)
     old_run = probe.execute()
+    manual_id = probe.check_manual()
     root = RootProbe(probe)
     config_path = ROOT / "config.toml"
     defaults = config_path.read_bytes()
@@ -244,6 +245,7 @@ def run_fixture(binary):
             probe.request("session", expected=401)
             probe.sign_in()
             new_run = probe.execute()
+            probe.check_manual(manual_id)
             root.execute()
             # A new host may reuse the first run's numeric ID.
             assert probe.output != old_output

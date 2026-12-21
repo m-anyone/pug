@@ -57,8 +57,24 @@ class TaskProbe:
         while job["status"] == "running" and time.monotonic() < deadline:
             time.sleep(0.2)
             job = self.request(f"tasks/runs/{job['id']}")
-        assert job["status"] == "success", job
+        assert job["status"] == "success" and job["trigger"] == "manual", job
         return job
+
+    def check_manual(self, task_id=None):
+        # Create without a schedule, then exercise the same task after restore.
+        if task_id is None:
+            definition = {"name": "manual probe", "user": "pug-task", "interpreter": "sh",
+                          "timeout": 1, "code": "echo manual"}
+            saved = self.request("tasks", {"timezone": self.request("tasks")["timezone"],
+                                           "task": definition})
+            task_id = saved["id"]
+        task = self.request(f"tasks/{task_id}")
+        assert task["plans"] == [] and task["next"] == [] and task["last"] is None
+        job = self.run_task(task)
+        assert job["output"] == "manual\n" and job["exitCode"] == 0, job
+        current = self.request(f"tasks/{task_id}")
+        assert current["last"]["id"] == job["id"] and current["next"] == []
+        return task_id
 
     def execute(self):
         task = self.request(self.task)

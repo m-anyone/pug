@@ -259,3 +259,54 @@ async fn restore_keeps_task_definitions_and_starts_a_new_history() -> anyhow::Re
     db.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn restore_manual_tasks_wait_for_an_explicit_run() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pug.db");
+    let db = Accounts::open(&path, true).await?;
+    let (name, password) = db.initialize().await?.unwrap();
+    let token = db.login(&name, password.clone()).await?.unwrap();
+    let config = config::Tasks::default();
+    let tasks = Tasks::new(db.pool(), &config);
+    let mut manual = example();
+    manual.plans.clear();
+    let task = tasks
+        .save(&token, None, manual, &system::local_timezone(), None)
+        .await?;
+    // Exercise both serialized forms in the same scheduler tick.
+    sqlx::query("INSERT INTO task(definition) SELECT json_remove(definition,'$.plans') FROM task")
+        .execute(db.pool())
+        .await?;
+    sqlx::query("UPDATE task SET saved_minute=0")
+        .execute(db.pool())
+        .await?;
+    db.close().await;
+
+    let other_host = tempfile::tempdir()?;
+    let target = other_host.path().join("pug.db");
+    Accounts::prepare_backup(&path).await?;
+    std::fs::copy(&path, &target)?;
+    Accounts::restore(&target, true).await?;
+    let db = Accounts::open(&target, true).await?;
+    let token = db.login(&name, password).await?.unwrap();
+    let restored = Tasks::new(db.pool(), &config);
+    restored.tick().await?;
+    assert!(restored.history(None).await?.is_empty());
+    let items = restored
+        .list(&system::local_timezone(), system::unix_time() as i64)
+        .await?;
+    assert_eq!(items.len(), 2);
+    for item in items {
+        assert_eq!(restored.get(item.id).await?.task, task.task);
+        assert!(item.next.is_empty());
+        let (run, launch) = restored
+            .claim(item.id, &item.revision, Trigger::Manual(&token, None))
+            .await?
+            .unwrap();
+        assert!(launch);
+        assert_eq!(run.trigger, "manual");
+        assert!(restored.get(item.id).await?.next.is_empty());
+    }
+    Ok(())
+}
