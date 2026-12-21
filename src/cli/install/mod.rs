@@ -168,14 +168,14 @@ fn clean_root() -> Result<()> {
     Ok(())
 }
 
-pub fn uninstall(purge: bool) -> Result<()> {
+pub async fn uninstall(purge: bool) -> Result<()> {
     let installed = Path::new(BIN).try_exists()?;
     if installed {
         paths::verify_installed()?;
     }
     if purge {
         println!(
-            "Delete Pug configuration, accounts and backups?\n{CONFIG}\n{ROOT}/data\n{ROOT}/backup\n{ROOT}/cache"
+            "Delete Pug configuration, accounts, tasks and backups?\n{CONFIG}\n{ROOT}/data\n{ROOT}/backup\n{ROOT}/cache"
         );
         if !matches!(
             prompt::line("Continue? [y/N] ")?
@@ -190,6 +190,11 @@ pub fn uninstall(purge: bool) -> Result<()> {
         systemctl(&["stop", "pug.service"])?;
     }
     let _service = lock::service()?;
+    if !purge && Path::new(DATABASE).try_exists()? {
+        let db = Accounts::open(Path::new(DATABASE), false).await?;
+        crate::tasks::disarm(db.pool()).await?;
+        db.close().await;
+    }
     crate::reboot::disarm(purge)?;
     if installed {
         systemctl(&["disable", "pug.service"])?;

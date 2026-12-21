@@ -13,5 +13,10 @@ http = ""
 https = ""
 no_proxy = ""
 
+[tasks]
+# Additional local accounts allowed to run scripts, e.g. ["backup"].
+# The default pug-task account is managed by systemd.
+users = []
+
 [log]
 level = "info"

@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use axum::{
     Json,
     extract::{ConnectInfo, FromRequestParts, State},
-    http::{HeaderMap, StatusCode, request::Parts},
+    http::{HeaderMap, Method, StatusCode, request::Parts},
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::Deserialize;
@@ -38,9 +38,10 @@ impl FromRequestParts<App> for Session {
             .ok_or(UNAUTHORIZED)?
             .value()
             .to_owned();
-        // Session probes and status stream reconnects can run in an idle tab.
-        let username = match parts.uri.path() {
-            "/session" | "/status" => state.db.session(&token).await?,
+        // Task polling, session probes and status reconnects can run in an idle tab.
+        let username = match (&parts.method, parts.uri.path()) {
+            (&Method::GET, "/session" | "/status" | "/tasks" | "/tasks/runs")
+            | (&Method::POST, "/tasks/preview") => state.db.session(&token).await?,
             _ => state.db.renew_session(&token).await?,
         }
         .ok_or(UNAUTHORIZED)?;

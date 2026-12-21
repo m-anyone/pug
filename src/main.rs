@@ -4,6 +4,7 @@ mod config;
 mod http;
 mod reboot;
 mod system;
+mod tasks;
 mod update;
 
 const VERSION: &str = match option_env!("PUG_VERSION") {

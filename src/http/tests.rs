@@ -1,5 +1,6 @@
 mod account;
 mod reboot;
+mod tasks;
 
 use super::*;
 use anyhow::Result;
@@ -37,6 +38,10 @@ async fn session_guards_settings_stream_and_updates() -> Result<()> {
         "/api/update",
         "/api/reboot",
         "/api/reboot/history",
+        "/api/tasks",
+        "/api/tasks/1",
+        "/api/tasks/runs",
+        "/api/tasks/runs/1",
     ] {
         assert_eq!(
             call(&app, path, "GET", Value::Null, "").await.status(),
@@ -119,7 +124,12 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
         sqlx::query_scalar("UPDATE session SET expires = unixepoch() + 60 RETURNING unixepoch()")
             .fetch_one(&mut conn)
             .await?;
-    for path in ["/ops/pug/api/session", "/ops/pug/api/status"] {
+    for path in [
+        "/ops/pug/api/session",
+        "/ops/pug/api/status",
+        "/ops/pug/api/tasks",
+        "/ops/pug/api/tasks/runs",
+    ] {
         let response = call(&app, path, "GET", Value::Null, &cookie).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
@@ -152,7 +162,7 @@ async fn spa_and_api_routes_stay_separate() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;
     let app = router(&Config::default(), db)?;
-    for path in ["/", "/login", "/reboot", "/settings", "/system"] {
+    for path in ["/", "/login", "/tasks", "/reboot", "/settings", "/system"] {
         let response = call(&app, path, "GET", Value::Null, "").await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["content-type"], "text/html");
@@ -248,6 +258,7 @@ async fn subpath_scopes_the_panel_api_and_session() -> Result<()> {
     {
         for path in [
             "/ops/pug/",
+            "/ops/pug/tasks",
             "/ops/pug/reboot",
             "/ops/pug/settings",
             "/ops/pug/login",

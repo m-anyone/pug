@@ -56,7 +56,7 @@ pub async fn run() -> Result<()> {
         Command::Uninstall { purge } => {
             let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
-            install::uninstall(purge)?;
+            install::uninstall(purge).await?;
         }
         Command::ScheduledReboot => crate::reboot::run_due()?,
         Command::Serve => {

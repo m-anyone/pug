@@ -20,6 +20,10 @@ pub const SESSION_SECONDS: i64 = 12 * 60 * 60;
 pub struct Accounts(SqlitePool);
 
 impl Accounts {
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.0
+    }
+
     pub async fn open(file: &Path, initialize: bool) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(file)
@@ -105,11 +109,19 @@ impl Accounts {
     }
 
     pub async fn session(&self, token: &str) -> Result<Option<String>> {
+        let mut conn = self.0.acquire().await?;
+        Self::session_on(&mut conn, token).await
+    }
+
+    pub(crate) async fn session_on(
+        conn: &mut sqlx::SqliteConnection,
+        token: &str,
+    ) -> Result<Option<String>> {
         if token.len() != 64 {
             return Ok(None);
         }
         Ok(sqlx::query_scalar("SELECT username FROM administrator, session WHERE token_hash=? AND expires > unixepoch()")
-            .bind(digest(token)).fetch_optional(&self.0).await?)
+            .bind(digest(token)).fetch_optional(conn).await?)
     }
 
     pub async fn renew_session(&self, token: &str) -> Result<Option<String>> {

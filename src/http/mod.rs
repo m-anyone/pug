@@ -3,6 +3,7 @@ mod reboot;
 mod security;
 mod session;
 mod settings;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -33,6 +34,7 @@ use session::Session;
 
 struct Services {
     db: Accounts,
+    tasks: crate::tasks::Tasks,
     base_path: BasePath,
     cookie_name: String,
     trusted: Vec<ipnet::IpNet>,
@@ -74,6 +76,7 @@ where
 {
     let base = &config.http.base_path;
     let state = Arc::new(Services {
+        tasks: crate::tasks::Tasks::new(db.pool(), &config.tasks),
         db,
         base_path: base.clone(),
         cookie_name: session::cookie_name(base.as_str()),
@@ -97,7 +100,8 @@ where
         .route("/version", get(version))
         .route("/update", get(check_update))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "接口不存在") })
-        .layer(DefaultBodyLimit::max(8192));
+        .layer(DefaultBodyLimit::max(8192))
+        .merge(tasks::routes());
     let panel = Router::new()
         .nest("/api", api)
         .fallback(get(ui::asset))
@@ -127,10 +131,14 @@ async fn add_slash(uri: Uri) -> Redirect {
 
 pub async fn serve(config: Config, db: Accounts) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.http.addr()).await?;
+    let app = router(&config, db.clone())?;
+    crate::tasks::Tasks::new(db.pool(), &config.tasks)
+        .start()
+        .await?;
     tracing::info!(version=VERSION, address=%listener.local_addr()?, base_path=config.http.base_path.as_str(), "Starting Pug");
     axum::serve(
         listener,
-        router(&config, db)?.into_make_service_with_connect_info::<SocketAddr>(),
+        app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .await?;
     Ok(())

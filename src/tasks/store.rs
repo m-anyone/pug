@@ -1,0 +1,196 @@
+use serde::Serialize;
+use sqlx::{FromRow, SqliteConnection, types::Json};
+
+use super::{Definition, Error, Result, Run, Tasks, schedule, validate_key};
+use crate::system;
+
+#[derive(FromRow)]
+pub(super) struct Record {
+    pub id: i64,
+    pub version: i64,
+    pub saved_minute: i64,
+    #[sqlx(json)]
+    pub definition: Definition,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Task {
+    pub id: i64,
+    pub revision: String,
+    pub timezone: String,
+    #[serde(flatten)]
+    pub task: Definition,
+    pub next: Vec<i64>,
+    pub last: Option<Run>,
+}
+
+impl Record {
+    pub async fn read(db: &mut SqliteConnection, id: i64) -> Result<Self> {
+        sqlx::query_as("SELECT * FROM task WHERE id=?")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .ok_or(Error::Missing)
+    }
+
+    // A change of timezone changes the meaning of every wall-clock plan.
+    pub fn revision(&self, timezone: &str) -> String {
+        revision(self.id, self.version, timezone)
+    }
+
+    pub fn check(&self, base: &str, zone: &str) -> Result<()> {
+        if self.revision(zone) != base {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    fn view(self, zone: &str, time: i64, last: Option<Run>) -> Result<Task> {
+        Ok(Task {
+            id: self.id,
+            revision: self.revision(zone),
+            timezone: zone.to_owned(),
+            next: schedule::next(&self.definition.plans, zone, time)?,
+            task: self.definition,
+            last,
+        })
+    }
+}
+
+impl Tasks {
+    pub(crate) async fn list(&self, zone: &str, time: i64) -> Result<Vec<Task>> {
+        // Omit script bytes from the polling response and fetch all last results at once.
+        let mut tx = self.db.begin().await?;
+        let records = sqlx::query_as::<_, Record>(
+            "SELECT id,version,saved_minute,json_set(definition,'$.code','') AS definition
+             FROM task ORDER BY id DESC",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut last = Run::latest(&mut tx).await?;
+        tx.commit().await?;
+        records
+            .into_iter()
+            .map(|r| {
+                let run = last.remove(&r.id);
+                r.view(zone, time, run)
+            })
+            .collect()
+    }
+
+    pub(crate) async fn get(&self, id: i64) -> Result<Task> {
+        let mut tx = self.db.begin().await?;
+        let record = Record::read(&mut tx, id).await?;
+        let last = Run::last(&mut tx, id).await?;
+        tx.commit().await?;
+        record.view(&system::local_timezone(), system::unix_time() as i64, last)
+    }
+
+    pub(crate) async fn save(
+        &self,
+        token: &str,
+        target: Option<(i64, &str)>,
+        mut task: Definition,
+        timezone: &str,
+        key: Option<&str>,
+    ) -> Result<Task> {
+        task.name = task.name.trim().to_owned();
+        self.validate(&task)?;
+        validate_key(key)?;
+        let _guard = system::SETTINGS_LOCK.read().await;
+        if timezone != system::local_timezone() {
+            return Err(Error::Conflict);
+        }
+        let mut tx = self.write(token).await?;
+        let saved = if let Some((id, base)) = target {
+            let row = Record::read(&mut tx, id).await?;
+            row.check(base, timezone)?;
+            sqlx::query_as::<_, Record>(
+                "UPDATE task SET definition=?, version=version+1, saved_minute=unixepoch()/60
+                 WHERE id=? RETURNING *",
+            )
+            .bind(Json(&task))
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            // A lost response can safely be retried with the same creation key.
+            let row = sqlx::query_as::<_, Record>(
+                "INSERT INTO task (definition,request_id) VALUES (?,?)
+                 ON CONFLICT(request_id) DO UPDATE SET request_id=excluded.request_id RETURNING *",
+            )
+            .bind(Json(&task))
+            .bind(key)
+            .fetch_one(&mut *tx)
+            .await?;
+            if row.definition != task {
+                return Err(Error::Conflict);
+            }
+            row
+        };
+        let last = Run::last(&mut tx, saved.id).await?;
+        let view = saved.view(timezone, system::unix_time() as i64, last)?;
+        if view.next.is_empty() && view.task.plans.iter().any(|p| p.enabled) {
+            return Err(Error::Invalid("当前时区暂无可用的运行时间, 请调整计划"));
+        }
+        tx.commit().await?;
+        Ok(view)
+    }
+
+    pub(crate) async fn delete(&self, token: &str, id: i64, base: &str) -> Result<()> {
+        let _guard = system::SETTINGS_LOCK.read().await;
+        let mut tx = self.write(token).await?;
+        Record::read(&mut tx, id)
+            .await?
+            .check(base, &system::local_timezone())?;
+        if Run::active(&mut tx, id).await? {
+            return Err(Error::Busy);
+        }
+        // Existing databases store runs without a foreign key. Delete their
+        // output and metadata in the same transaction as the task definition.
+        sqlx::query("DELETE FROM task_run WHERE task_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM task WHERE id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+pub(super) fn revision(id: i64, version: i64, zone: &str) -> String {
+    format!("{id}-{version}-{zone}")
+}
+
+// Uninstall can encounter a database from a version predating scheduled tasks.
+// Leave retained scripts available for manual review on the next install.
+pub(crate) async fn disarm(db: &sqlx::SqlitePool) -> anyhow::Result<()> {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='task')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if exists {
+        for mut row in sqlx::query_as::<_, Record>("SELECT * FROM task")
+            .fetch_all(&mut *tx)
+            .await?
+        {
+            if row.definition.plans.iter().any(|p| p.enabled) {
+                for plan in &mut row.definition.plans {
+                    plan.enabled = false
+                }
+                sqlx::query("UPDATE task SET definition=?, version=version+1 WHERE id=?")
+                    .bind(Json(&row.definition))
+                    .bind(row.id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
