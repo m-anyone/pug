@@ -5,6 +5,7 @@ import { Failure, Pending } from '../shared/Feedback';
 import shared from '../shared/shared.module.css';
 import { Editor } from './Editor';
 import { History } from './History';
+import { RebootNow } from './RebootNow';
 import type { Schedule } from './plans';
 
 export default function Reboot() {
@@ -16,7 +17,10 @@ export default function Reboot() {
 
   return (
     <>
-      <div className={shared.pageHeader}><h1>重启计划</h1></div>
+      <div className={shared.pageHeader}>
+        <h1>重启计划</h1>
+        <RebootNow />
+      </div>
       <Stack gap="lg" maw={960}>
         <section className={shared.panel}>
           {schedule.isPending && <Pending />}
