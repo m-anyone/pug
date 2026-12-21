@@ -92,6 +92,20 @@ impl Run {
 }
 
 impl Tasks {
+    // A lost response can outlive the run itself. Read the original request
+    // from local history even if the task has since been edited.
+    pub(crate) async fn manual_result(&self, task_id: i64, key: &str) -> Result<Option<Run>> {
+        super::validate_key(Some(key))?;
+        Ok(sqlx::query_as(&format!(
+            "SELECT {FIELDS} FROM history.task_run
+             WHERE task_id=? AND request_id=? AND trigger='manual'"
+        ))
+        .bind(task_id)
+        .bind(key)
+        .fetch_optional(&self.db)
+        .await?)
+    }
+
     pub(crate) async fn history(&self, task: Option<i64>) -> Result<Vec<Run>> {
         // Filter directly on task_id to use the task_history index.
         let rows =

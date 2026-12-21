@@ -81,6 +81,52 @@ async fn claims_keep_100_runs_per_task_including_active_workers() -> anyhow::Res
 }
 
 #[tokio::test]
+async fn manual_result_lookup_stays_read_only_when_the_original_run_expires() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let db = Accounts::open(&dir.path().join("pug.db"), true).await?;
+    let (name, password) = db.initialize().await?.unwrap();
+    let token = db.login(&name, password).await?.unwrap();
+    let tasks = Tasks::new(db.pool(), &config::Tasks::default());
+    let task = tasks
+        .save(&token, None, example(), &system::local_timezone(), None)
+        .await?;
+    let key = "0123456789abcdef0123456789abcdef";
+    let outcome = runner::Outcome {
+        status: "success".into(),
+        exit_code: Some(0),
+        output: "ready".into(),
+    };
+    let (first, _) = tasks
+        .claim(task.id, &task.revision, Trigger::Manual(&token, Some(key)))
+        .await?
+        .unwrap();
+    tasks.finish(first.id, 1, &outcome).await?;
+    seed_runs(&tasks, task.id, 99, "success").await?;
+    assert_eq!(
+        tasks.manual_result(task.id, key).await?.unwrap().id,
+        first.id
+    );
+
+    // The next claim evicts the original ID. Repeated reads must leave the
+    // same 100 records and no queued worker.
+    let (last, _) = tasks
+        .claim(task.id, &task.revision, Trigger::Manual(&token, None))
+        .await?
+        .unwrap();
+    tasks.finish(last.id, 1, &outcome).await?;
+    for _ in 0..2 {
+        assert!(tasks.manual_result(task.id, key).await?.is_none());
+    }
+    check_history(&tasks, task.id, (first.id + 1..=last.id).rev().collect()).await?;
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM history.task_worker")
+        .fetch_one(db.pool())
+        .await?;
+    assert_eq!(pending, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn failed_task_deletion_rolls_back_history_cleanup() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;
@@ -196,14 +242,16 @@ async fn restore_keeps_task_definitions_and_starts_a_new_history() -> anyhow::Re
     let source = Tasks::new(db.pool(), &config);
     let zone = system::local_timezone();
     let task = source.save(&token, None, example(), &zone, None).await?;
+    let request = "00112233445566778899aabbccddeeff";
     let mut originals = Vec::new();
     for (status, exit_code, output) in [
         ("success", Some(0), "old result"),
         ("failed", Some(1), "old error"),
         ("running", None, ""),
     ] {
+        let key = (status == "success").then_some(request);
         let (run, _) = source
-            .claim(task.id, &task.revision, Trigger::Manual(&token, None))
+            .claim(task.id, &task.revision, Trigger::Manual(&token, key))
             .await?
             .unwrap();
         if exit_code.is_some() {
@@ -257,6 +305,12 @@ async fn restore_keeps_task_definitions_and_starts_a_new_history() -> anyhow::Re
     restored.finish(run.id, 42, &result).await?;
     assert_eq!(restored.history(Some(saved.id)).await?.len(), 1);
     assert_eq!(restored.run(run.id).await?.output, Some(result.output));
+    // The restored host can reuse a numeric run ID. Requests belong to the source host.
+    assert_eq!(
+        source.manual_result(task.id, request).await?.unwrap().id,
+        run.id
+    );
+    assert!(restored.manual_result(saved.id, request).await?.is_none());
     assert_eq!(portable_count().fetch_one(copy.pool()).await?, 0);
     assert_eq!(source.history(Some(task.id)).await?.len(), 3);
     copy.close().await;

@@ -23,7 +23,7 @@ pub(super) fn routes() -> Router<App> {
         .layer(DefaultBodyLimit::max(512 * 1024))
         .merge(
             Router::new()
-                .route("/tasks/{id}/run", post(run))
+                .route("/tasks/{id}/run", get(run_result).post(run))
                 .route("/tasks/{id}/delete", post(delete))
                 .route("/tasks/runs", get(history))
                 .route("/tasks/runs/{id}", get(output))
@@ -162,6 +162,25 @@ async fn run(
             .manual(session.token, id, revision(body.revision)?, body.request_id)
             .await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunQuery {
+    request_id: String,
+}
+
+async fn run_result(
+    _: Session,
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Query(query): Query<RunQuery>,
+) -> Result<Json<Run>, ApiError> {
+    app.tasks
+        .manual_result(id, &query.request_id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "未找到本次运行记录"))
 }
 
 #[derive(Deserialize)]
