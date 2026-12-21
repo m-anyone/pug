@@ -29,7 +29,7 @@ export function ReconnectSettings({ value, disabled, saving, submit }: {
   return (
     <div>
       <Group justify="space-between" gap="sm">
-        <Switch label="断线自动重连" checked={enabled} disabled={disabled}
+        <Switch label="Pug 断线自动重连" checked={enabled} disabled={disabled}
           onChange={e => change({ enabled: e.currentTarget.checked, minutes: value.minutes })} />
         <Group gap="xs">
           {enabled && <Group gap={6} wrap="nowrap">
@@ -47,8 +47,8 @@ export function ReconnectSettings({ value, disabled, saving, submit }: {
       </Group>
       <p className={styles.hint}>
         {enabled && !validMinutes(minutes) ? '请输入 1 至 60 分钟的整数.' :
-          value.paused && value.enabled ? '自动重连已暂停, 手动连接成功后恢复.' :
-            'Pug 定时检查上次连接的网络, 仅重连已开启自动连接的网络. 手动断开或关闭 Wi-Fi 后暂停, 手动连接成功后恢复.'}
+          value.paused && value.enabled ? 'Pug 自动重连已暂停, 手动连接成功后恢复.' :
+            '若系统自动连接失败, Pug 会定时尝试重连上次使用的网络. 仅适用于已开启系统自动连接的网络. 手动断开或关闭 Wi-Fi 后暂停, 手动连接成功后恢复.'}
       </p>
       {value.enabled && (
         <div className={styles.checks}>

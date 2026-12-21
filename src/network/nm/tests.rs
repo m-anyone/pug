@@ -1,8 +1,8 @@
 use super::{
-    Properties, Security,
+    Action, Properties, Security,
     activation::draft,
     points::access_point,
-    profiles::{Settings, WIFI, describe},
+    profiles::{Settings, WIFI, describe, with_auto_connect},
 };
 use zbus::zvariant::{LE, Value, serialized::Context, to_bytes};
 
@@ -39,7 +39,7 @@ fn scan_distinguishes_personal_security_from_enterprise_and_legacy() {
 
 #[test]
 fn restore_lists_only_host_profiles_matching_the_current_adapter() {
-    let entry = draft("wlan2", "家", Security::Sae, "passphrase", true, false).unwrap();
+    let entry = draft("wlan2", "家", Security::Sae, "passphrase", true).unwrap();
     let wire = to_bytes(Context::new_dbus(LE, 0), &entry).unwrap();
     let (mut fields, _): (Settings, _) = wire.deserialize().unwrap();
     let wifi = fields.get_mut(WIFI).unwrap();
@@ -62,7 +62,7 @@ fn restore_lists_only_host_profiles_matching_the_current_adapter() {
     let saved = describe(&fields, "wlan2", mac).unwrap();
     assert_eq!(
         (saved.id.as_str(), saved.ssid.as_str(), saved.auto_connect),
-        ("target", "家", false)
+        ("target", "家", true)
     );
     assert!(
         !serde_json::to_string(&saved)
@@ -74,4 +74,49 @@ fn restore_lists_only_host_profiles_matching_the_current_adapter() {
         .unwrap()
         .insert("mode".into(), Value::from("ap").try_into().unwrap());
     assert!(describe(&fields, "wlan2", mac).is_none());
+}
+
+#[test]
+fn restore_reads_the_host_setting_and_enables_only_auto_connect() {
+    let entry = draft("wlan0", "Cafe", Security::Open, "", false).unwrap();
+    let wire = to_bytes(Context::new_dbus(LE, 0), &entry).unwrap();
+    let (mut fields, _): (Settings, _) = wire.deserialize().unwrap();
+    let general = fields.get_mut("connection").unwrap();
+    assert!(bool::try_from(&general["autoconnect"]).unwrap());
+    general.insert("uuid".into(), Value::from("target").try_into().unwrap());
+    general.insert("autoconnect-priority".into(), 20i32.into());
+    let expected = fields.clone();
+
+    // A profile created outside Pug can explicitly disable system auto-connect.
+    let saved = |settings: &Settings| describe(settings, "wlan0", "").unwrap();
+    fields
+        .get_mut("connection")
+        .unwrap()
+        .insert("autoconnect".into(), false.into());
+    assert!(!saved(&fields).auto_connect);
+    let updated = with_auto_connect(fields).unwrap();
+    assert_eq!(updated, expected);
+    assert!(saved(&updated).auto_connect);
+}
+
+#[tokio::test]
+async fn disabling_system_auto_connect_is_rejected_before_opening_dbus() {
+    for action in [
+        Action::Connect {
+            ssid: "Cafe".into(),
+            security: Security::Open,
+            password: String::new(),
+            hidden: false,
+            auto_connect: false,
+        },
+        Action::AutoConnect {
+            id: "target".into(),
+            enabled: false,
+        },
+    ] {
+        assert_eq!(
+            super::change("wlan0", &action).await,
+            Err("Wi-Fi 系统自动连接须保持开启")
+        );
+    }
 }

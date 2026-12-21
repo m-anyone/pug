@@ -41,7 +41,6 @@
 .list p { margin-top: 4px; }
 .list p svg { vertical-align: -1px; }
 .active { color: var(--green); font-size: 13px; font-weight: 550; }
-.saved .active { display: block; margin-top: 4px; }
 
 @container (max-width: 36rem) {
   .heading { grid-template-columns: 1fr auto; }

@@ -47,14 +47,13 @@ export type Connection = {
   security: Exclude<AccessPoint['security'], 'unsupported'>;
   password: string;
   hidden: boolean;
-  autoConnect: boolean;
 };
 
 export type Command =
   | { action: 'radio'; enabled: boolean }
   | { action: 'disconnect' }
   | { action: 'activate' | 'forget'; id: string }
-  | { action: 'autoConnect'; id: string; enabled: boolean }
+  | { action: 'autoConnect'; id: string; enabled: true }
   | { action: 'reconnect'; enabled: boolean; minutes: number }
   | Connection;
 

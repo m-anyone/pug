@@ -83,13 +83,26 @@ pub enum Action {
         security: Security,
         password: String,
         hidden: bool,
+        // Older clients send this flag explicitly. New connections always opt in.
+        #[serde(default = "default_auto_connect")]
         auto_connect: bool,
     },
 }
 
+fn default_auto_connect() -> bool {
+    true
+}
+
 impl Action {
-    pub fn validate(&self) -> bool {
-        match self {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let valid = match self {
+            Self::Connect {
+                auto_connect: false,
+                ..
+            }
+            | Self::AutoConnect { enabled: false, .. } => {
+                return Err("Wi-Fi 系统自动连接须保持开启");
+            }
             Self::Connect {
                 ssid,
                 security,
@@ -112,7 +125,10 @@ impl Action {
                 (1..=128).contains(&id.len()) && !id.chars().any(char::is_control)
             }
             _ => true,
-        }
+        };
+        valid
+            .then_some(())
+            .ok_or("请检查 Wi-Fi 名称, 加密方式和密码")
     }
 }
 

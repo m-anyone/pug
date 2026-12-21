@@ -16,14 +16,15 @@ def connection(request):
     return config
 
 
-def edit(plan, request, current):
+def edit(plan, request):
     action = request["action"]
     if action in ("disconnect", "radio"):
         plan.select(None)
     elif action == "connect":
+        require(request.get("autoConnect", True) is True)
         ssid = request["ssid"]
         require(ssid not in plan.enabled and ssid not in plan.disabled, "conflict")
-        plan.save(ssid, connection(request), request["autoConnect"])
+        plan.enable(ssid, connection(request))
         plan.select(ssid)
         return ssid
     else:
@@ -34,11 +35,9 @@ def edit(plan, request, current):
         if action == "forget":
             plan.forget(ssid)
         else:
-            require(action == "autoConnect")
-            profile = (plan.enabled if ssid in plan.enabled else plan.disabled)[ssid]
-            plan.save(ssid, profile, request["enabled"])
-            if ssid == current:
-                plan.select(ssid)
+            require(action == "autoConnect" and request.get("enabled") is True)
+            if ssid in plan.disabled:
+                plan.enable(ssid, plan.disabled[ssid])
     return None
 
 
@@ -80,15 +79,16 @@ class Runtime:
         action = request["action"]
         profile = plan.find(request["id"]) if action in ("forget", "autoConnect") else None
         transient = plan.active_manual
-        target = edit(plan, request, current)
+        target = edit(plan, request)
         changes = plan.changes()
+        if action == "autoConnect" and not changes:
+            return
         rewrite = any(path.suffix == ".yaml" for path in changes)
         started = False
 
         def apply():
             nonlocal started
-            if (action == "autoConnect" and request["enabled"] and current
-                    and current != profile):
+            if action == "autoConnect" and current and current != profile:
                 self.wpa.enable_fallback(profile, self.config)
                 return
             started = True
@@ -97,7 +97,7 @@ class Runtime:
                 self.wpa.ask("DISCONNECT")
             # Remove just the obsolete runtime network. RECONFIGURE could reconnect
             # a deliberately disconnected radio or interrupt another active network.
-            removed = profile if action in ("forget", "autoConnect") else transient
+            removed = profile if action == "forget" else transient
             if (target is None and removed and removed not in plan.enabled
                     and removed != plan.active_manual and self.wpa.path.is_socket()):
                 identifier = self.wpa.network_id(removed)
@@ -107,11 +107,10 @@ class Runtime:
                 for path in switches:
                     (path / "soft").write_text("0" if request["enabled"] else "1")
             if (target is not None or self.had_config != self.config.is_file()
-                    or (action == "autoConnect" and profile != current and request["enabled"])
+                    or (action == "autoConnect" and profile != current)
                     or (action == "radio" and request["enabled"])):
                 self.refresh(target, rewrite)
-            # The one-boot profile allows a manual association. Change only its
-            # selection flag so a later carrier drop respects the saved preference.
+            # Preserve the current association when promoting a legacy manual profile.
             if target in plan.disabled or (action == "autoConnect" and profile == current):
                 ssid = target or profile
                 identifier = self.wpa.network_id(ssid)

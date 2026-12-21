@@ -74,7 +74,7 @@ fn scan_retains_strongest_per_security_and_checks_credential_bytes() {
     let valid = |ssid: &str, password: &str, kind: &str| {
         serde_json::from_value::<Action>(json!({
         "action":"connect","ssid":ssid,"password":password,"security":kind,"hidden":true,"autoConnect":true
-    })).unwrap().validate()
+    })).unwrap().validate().is_ok()
     };
     assert!(valid("  lab ", &"f".repeat(64), "wpa"));
     assert!(valid("测试", "test-key", "wpa"));
@@ -82,6 +82,34 @@ fn scan_retains_strongest_per_security_and_checks_credential_bytes() {
     assert!(!valid("x\n", "test-key", "wpa"));
     assert!(!valid("lab", "secret", "open"));
     assert!(!valid("lab", &"k".repeat(64), "wpa"));
+}
+
+#[test]
+fn restore_system_auto_connect_is_required_independently_of_pug_reconnect() {
+    let mut input = json!({
+        "action":"connect", "ssid":"lab", "security":"open", "password":"", "hidden":false
+    });
+    let parse = |value| serde_json::from_value::<Action>(value).unwrap();
+    let action = parse(input.clone());
+    assert!(action.validate().is_ok());
+    assert_eq!(serde_json::to_value(action).unwrap()["autoConnect"], true);
+    input["autoConnect"] = json!(true);
+    assert!(parse(input.clone()).validate().is_ok());
+    input["autoConnect"] = json!(false);
+    assert!(parse(input).validate().is_err());
+    for enabled in [false, true] {
+        let action = parse(json!({"action":"autoConnect", "id":"42", "enabled":enabled}));
+        assert_eq!(action.validate().is_ok(), enabled);
+    }
+    let mut state = State::default();
+    let mut wifi = card();
+    state.observe(&wifi);
+    wifi.current = None;
+    wifi.saved[0].active = false;
+    for enabled in [true, false] {
+        state.configure(enabled, 5, 0);
+        assert_eq!(state.check(&wifi, 300).is_some(), enabled);
+    }
 }
 
 #[test]

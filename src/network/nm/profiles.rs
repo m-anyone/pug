@@ -79,23 +79,23 @@ impl Card {
             .map_err(|_| "删除 Wi-Fi 配置失败, 请检查 NetworkManager")
     }
 
-    pub(super) async fn set_auto_connect(
-        &self,
-        id: &str,
-        enabled: bool,
-    ) -> Result<(), &'static str> {
-        let (object, mut settings) = self.profile(id).await?;
-        // GetSettings omits secrets. NM preserves its stored keys when Update
-        // contains only non-secret fields. Keep other fields (static IP, DNS, etc.).
-        settings
-            .get_mut("connection")
-            .ok_or("Wi-Fi 配置异常")?
-            .insert("autoconnect".into(), enabled.into());
+    pub(super) async fn enable_auto_connect(&self, id: &str) -> Result<(), &'static str> {
+        let (object, settings) = self.profile(id).await?;
         object
-            .call("Update", &(settings,))
+            .call("Update", &(with_auto_connect(settings)?,))
             .await
             .map_err(|_| "保存 Wi-Fi 自动连接设置失败")
     }
+}
+
+pub(super) fn with_auto_connect(mut settings: Settings) -> Result<Settings, &'static str> {
+    // GetSettings omits secrets. NM preserves its stored keys when Update
+    // contains only non-secret fields. Keep other fields (static IP, DNS, etc.).
+    settings
+        .get_mut("connection")
+        .ok_or("Wi-Fi 配置异常")?
+        .insert("autoconnect".into(), true.into());
+    Ok(settings)
 }
 
 pub(super) fn describe(settings: &Settings, name: &str, mac: &str) -> Option<Saved> {

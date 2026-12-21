@@ -113,6 +113,8 @@ impl Network {
     }
 
     pub async fn change(&self, name: &str, action: &Action) -> Outcome<()> {
+        // Reject invalid changes before probing a device or recording any events.
+        action.validate()?;
         let mut observers = timeout(Duration::from_secs(3), self.observers.lock())
             .await
             .map_err(|_| BUSY)?;
@@ -178,7 +180,7 @@ impl Network {
             Action::Radio { enabled: true } => "手动开启 Wi-Fi",
             Action::Disconnect => "手动断开",
             Action::Forget { .. } => "手动忘记网络",
-            Action::AutoConnect { .. } => "修改自动连接设置",
+            Action::AutoConnect { .. } => "开启系统自动连接",
             _ if before.current.is_some() => "手动切换网络",
             _ => "手动连接",
         };

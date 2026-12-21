@@ -1,8 +1,9 @@
-import { Button, Group, Switch, Tabs } from '@mantine/core';
+import { Button, Group, Tabs } from '@mantine/core';
 import { useMutation } from '@tanstack/react-query';
 import { LockKeyhole, Plus, RefreshCw, Wifi, WifiHigh, WifiLow } from 'lucide-react';
 import { Failure } from '../shared/Feedback';
 import { scan } from './api';
+import { enableAutoConnect } from './form';
 import { describe } from './format';
 import type { AccessPoint, Command, Device, Dialog } from './types';
 import styles from './wifi.module.css';
@@ -72,25 +73,32 @@ export function Networks({ device, disabled, submit, ask }: {
       <Tabs.Panel value="saved">
         {saved.length ? (
           <ul className={styles.list}>
-            {saved.map(profile => (
-              <li key={profile.id} className={styles.saved}>
-                <div className={styles.text}>
-                  <strong><bdi>{profile.ssid}</bdi></strong>
-                  {profile.active && <span className={styles.active}>已连接</span>}
-                </div>
-                <Group gap="sm">
-                  <Switch label="自动连接" checked={profile.autoConnect} disabled={disabled}
-                    aria-label={`自动连接 ${profile.ssid}`} onChange={e =>
-                      submit({ action: 'autoConnect', id: profile.id, enabled: e.currentTarget.checked })} />
-                  {device.enabled && !profile.active && (
-                    <Button size="xs" variant="light" aria-label={`连接 ${profile.ssid}`}
-                      disabled={disabled} onClick={() => ask({ action: 'activate', profile })}>连接</Button>
-                  )}
-                  <Button variant="subtle" size="compact-sm" color="red.8" aria-label={`忘记 ${profile.ssid}`}
-                    disabled={disabled} onClick={() => ask({ action: 'forget', profile })}>忘记</Button>
-                </Group>
-              </li>
-            ))}
+            {saved.map(profile => {
+              const enable = enableAutoConnect(profile);
+              return (
+                <li key={profile.id} className={styles.saved}>
+                  <div className={styles.text}>
+                    <Group gap="xs">
+                      <strong><bdi>{profile.ssid}</bdi></strong>
+                      {profile.active && <span className={styles.active}>已连接</span>}
+                    </Group>
+                    <p className={styles.muted}>系统自动连接{profile.autoConnect ? '已开启' : '已关闭'}</p>
+                  </div>
+                  <Group gap="sm">
+                    {enable && (
+                      <Button size="xs" variant="default" aria-label={`为 ${profile.ssid} 开启自动连接`}
+                        disabled={disabled} onClick={() => submit(enable)}>开启自动连接</Button>
+                    )}
+                    {device.enabled && !profile.active && (
+                      <Button size="xs" variant="light" aria-label={`连接 ${profile.ssid}`}
+                        disabled={disabled} onClick={() => ask({ action: 'activate', profile })}>连接</Button>
+                    )}
+                    <Button variant="subtle" size="compact-sm" color="red.8" aria-label={`忘记 ${profile.ssid}`}
+                      disabled={disabled} onClick={() => ask({ action: 'forget', profile })}>忘记</Button>
+                  </Group>
+                </li>
+              );
+            })}
           </ul>
         ) : <p className={styles.hint}>暂无已保存的网络.</p>}
       </Tabs.Panel>

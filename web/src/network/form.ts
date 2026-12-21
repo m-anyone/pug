@@ -1,4 +1,17 @@
-import type { Connection, Device, Dialog } from './types.ts';
+import type { AccessPoint, Connection, Device, Dialog, Saved } from './types.ts';
+
+export function newConnection(point?: AccessPoint): Connection {
+  return {
+    action: 'connect', hidden: !point, ssid: point?.ssid ?? '',
+    security: point && point.security !== 'unsupported' ? point.security : 'wpa',
+    password: '',
+  };
+}
+
+// The host can have older or externally managed profiles with auto-connect off.
+export function enableAutoConnect(profile: Saved) {
+  return profile.autoConnect ? null : { action: 'autoConnect', id: profile.id, enabled: true } as const;
+}
 
 // Count bytes on the wire. SSIDs and passphrases can contain meaningful spaces.
 export function validate(input: Connection, backend: Device['backend']) {

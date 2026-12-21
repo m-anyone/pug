@@ -130,23 +130,23 @@ class Plan:
         for section in self.fragments.values():
             section.get("access-points", {}).pop(ssid, None)
 
-    def save(self, ssid, config, auto):
-        self.forget(ssid)
+    def enable(self, ssid, config):
+        # Existing manual profiles stay on this host until explicitly enabled or forgotten.
+        self.disabled.pop(ssid, None)
+        if self.active_manual == ssid:
+            self.active_manual = None
         if not self.fragments:
             require(self.default not in self.original, "owner")
             self.fragments[self.default.name] = {"renderer": "networkd", "dhcp4": True,
                                                   "optional": True}
-        if auto:
-            self.enabled[ssid] = config
-            first = next(iter(self.fragments.values()))
-            first.setdefault("access-points", {})[ssid] = config
-        else:
-            self.disabled[ssid] = config
+        self.enabled[ssid] = config
+        first = next(iter(self.fragments.values()))
+        first.setdefault("access-points", {})[ssid] = config
 
     def changes(self):
         result = {}
         # Netplan validates the first fragment before later YAML overrides.
-        # Keep one enabled AP there if disabling its last entry leaves only
+        # Keep one enabled AP there if forgetting its last entry leaves only
         # profiles defined by later files.
         if self.enabled:
             first = next(iter(self.fragments.values())).setdefault("access-points", {})

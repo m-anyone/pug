@@ -1,12 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { apply, readHistory, scan } from '../src/network/api.ts';
-import { preview, validate, validMinutes } from '../src/network/form.ts';
+import { enableAutoConnect, newConnection, preview, validate, validMinutes } from '../src/network/form.ts';
 import { describe, speed } from '../src/network/format.ts';
 import type { Connection, Device } from '../src/network/types.ts';
 
 const connection: Connection = {
-  action: 'connect', ssid: ' 家庭网络 ', hidden: true, security: 'wpa', password: ' 123456 ', autoConnect: true,
+  ...newConnection(), ssid: ' 家庭网络 ', password: ' 123456 ',
 };
 const profile = { id: '1', ssid: 'Studio', autoConnect: true, active: true };
 const device: Device = {
@@ -40,6 +40,28 @@ test('validate credentials by byte length and selected wireless backend', () => 
   assert.ok(validate(sae, 'netplan').password);
   assert.deepEqual(validate(sae, 'networkManager'), {});
   assert.deepEqual(check({ security: 'open', password: '' }), {});
+});
+
+test('new hidden and scanned networks use the system auto-connect default', () => {
+  assert.deepEqual(newConnection(), {
+    action: 'connect', ssid: '', hidden: true, security: 'wpa', password: '',
+  });
+  assert.deepEqual(newConnection({ ...device.current!, security: 'sae' }), {
+    action: 'connect', ssid: 'Studio', hidden: false, security: 'sae', password: '',
+  });
+});
+
+test('only manual profiles offer system auto-connect and Pug reconnection stays independent', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  assert.equal(enableAutoConnect(profile), null);
+  const enable = enableAutoConnect({ ...profile, autoConnect: false });
+  assert.ok(enable);
+  await apply('wlan0', enable);
+  await apply('wlan0', { action: 'reconnect', enabled: false, minutes: 15 });
+  assert.deepEqual(fetch.mock.calls.map(call => JSON.parse(String(call.arguments[1]?.body))), [
+    { name: 'wlan0', action: 'autoConnect', id: profile.id, enabled: true },
+    { name: 'wlan0', action: 'reconnect', enabled: false, minutes: 15 },
+  ]);
 });
 
 test('scan and submit only to the selected adapter, preserving spaces and keeping credentials in the body', async t => {

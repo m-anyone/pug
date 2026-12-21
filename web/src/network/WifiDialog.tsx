@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { Alert, Button, Checkbox, Group, Modal, PasswordInput, Select, Stack, Text, TextInput } from '@mantine/core';
+import { Alert, Button, Group, Modal, PasswordInput, Select, Stack, Text, TextInput } from '@mantine/core';
 import { AlertTriangle } from 'lucide-react';
 import { Failure } from '../shared/Feedback';
-import { preview, validate } from './form';
+import { newConnection, preview, validate } from './form';
 import { security } from './format';
 import type { Command, Connection, Device, Dialog } from './types';
 
@@ -17,12 +17,8 @@ export function WifiDialog({ device, target, disabled, pending, error, submit, c
   submit: (command: Command) => void;
   close: () => void;
 }) {
-  const point = target.action === 'connect' && target.point;
-  const [form, change] = useState<Connection>({
-    action: 'connect', hidden: !point, ssid: point ? point.ssid : '',
-    security: point && point.security !== 'unsupported' ? point.security : 'wpa',
-    password: '', autoConnect: true,
-  });
+  const [form, change] = useState<Connection>(() =>
+    newConnection(target.action === 'connect' ? target.point : undefined));
   const [submitted, setSubmitted] = useState(false);
   const errors = submitted ? validate(form, device.backend) : {};
   const { action } = target;
@@ -73,8 +69,7 @@ export function WifiDialog({ device, target, disabled, pending, error, submit, c
                 data-autofocus={form.hidden ? undefined : true} value={form.password} error={errors.password}
                 disabled={pending} onChange={e => change({ ...form, password: e.currentTarget.value })} />
             )}
-            <Checkbox label="自动连接此网络" checked={form.autoConnect} disabled={pending}
-              onChange={e => change({ ...form, autoConnect: e.currentTarget.checked })} />
+            <Text size="sm" c="dimmed">保存此网络时, 系统会开启自动连接.</Text>
           </>}
           {warning && (
             <Alert color="orange" icon={<AlertTriangle size={18} />}>

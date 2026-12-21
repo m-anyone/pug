@@ -26,9 +26,8 @@ impl Card {
         security: Security,
         password: &str,
         hidden: bool,
-        auto_connect: bool,
     ) -> Result<(), &'static str> {
-        let draft = draft(&self.name, ssid, security, password, hidden, auto_connect)
+        let draft = draft(&self.name, ssid, security, password, hidden)
             .ok_or("请选择开放网络或 WPA 个人网络")?;
         // Keep credentials in NM's memory during authentication. Persist only
         // after successful activation, discarding a rejected password on failure.
@@ -74,7 +73,6 @@ pub(super) fn draft<'a>(
     security: Security,
     password: &'a str,
     hidden: bool,
-    auto_connect: bool,
 ) -> Option<Draft<'a>> {
     let mut settings = HashMap::from([
         (
@@ -83,7 +81,7 @@ pub(super) fn draft<'a>(
                 ("id", Value::from(ssid)),
                 ("type", WIFI.into()),
                 ("interface-name", name.into()),
-                ("autoconnect", auto_connect.into()),
+                ("autoconnect", true.into()),
             ]),
         ),
         (

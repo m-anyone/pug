@@ -79,10 +79,7 @@ pub async fn change(
     // history update running to completion even if the client disconnects.
     tokio::spawn(async move {
         match input.command {
-            Command::Control(action) if action.validate() => {
-                app.network.change(&input.name, &action).await
-            }
-            Command::Control(_) => Err("请检查 Wi-Fi 名称, 加密方式和密码"),
+            Command::Control(action) => app.network.change(&input.name, &action).await,
             Command::Policy(Policy::Reconnect { enabled, minutes }) => {
                 app.network.configure(&input.name, enabled, minutes).await
             }
