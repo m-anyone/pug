@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '../src/api/client.ts';
-import { execute, requestId, summary, uncertain, type Command } from '../src/tasks/api.ts';
+import { execute, lookupRun, requestId, summary, uncertain, type Command } from '../src/tasks/api.ts';
 import { changed, definition, edit, problem, stale } from '../src/tasks/form.ts';
 import { clearTaskHistory } from '../src/tasks/historyCache.ts';
 import type { Snapshot, Task } from '../src/tasks/types.ts';
@@ -81,28 +81,47 @@ test('drafts retain the original revision and timezone across external edits and
   assert.equal(stale(edit(snapshot), undefined, 'UTC'), false);
 });
 
-test('manual runs and creation carry stable keys across explicit retries and never auto-repeat', async t => {
+test('creation retries keep the original request ID', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(task));
   const draft = edit(snapshot);
   draft.fields = { ...draft.fields, name: '手动任务', code: 'pwd' };
   const create: Command = { kind: 'save', draft, requestId: requestId() };
+  fetch.mock.mockImplementationOnce(async () => { throw new TypeError('connection reset'); });
+  await assert.rejects(execute(create), uncertain);
+  assert.equal(fetch.mock.callCount(), 1);
+  await execute(create);
+  assert.equal(fetch.mock.callCount(), 2);
+  for (const { arguments: [path, options] } of fetch.mock.calls) {
+    assert.equal(path, '/api/tasks');
+    assert.equal(options?.method, 'POST');
+    assert.deepEqual(JSON.parse(String(options?.body)),
+      { task: definition(draft.fields), timezone: 'UTC', requestId: create.requestId });
+  }
+});
+
+test('lost manual responses can be checked repeatedly with read-only requests', async t => {
   const run: Command = { kind: 'run', task, requestId: requestId() };
-  assert.match(create.requestId, /^[0-9a-f]{32}$/);
-  assert.notEqual(create.requestId, run.requestId);
-  for (const command of [create, run]) {
-    fetch.mock.resetCalls();
-    fetch.mock.mockImplementationOnce(async () => { throw new TypeError('connection reset'); });
-    await assert.rejects(execute(command), uncertain);
-    assert.equal(fetch.mock.callCount(), 1);
-    await execute(command);
-    for (const { arguments: [path, options] } of fetch.mock.calls) {
-      assert.equal(path, command.kind === 'run' ? '/api/tasks/1/run' : '/api/tasks');
-      assert.equal(options?.method, 'POST');
-      const body = JSON.parse(String(options?.body));
-      assert.deepEqual(body, command.kind === 'run'
-        ? { revision: task.revision, requestId: run.requestId }
-        : { task: definition(draft.fields), timezone: 'UTC', requestId: create.requestId });
-    }
+  assert.match(run.requestId, /^[0-9a-f]{32}$/);
+  const original = { id: 99, taskId: task.id, status: 'failed', exitCode: 7 };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(original));
+  fetch.mock.mockImplementationOnce(async () => { throw new TypeError('connection reset'); });
+  await assert.rejects(execute(run), uncertain);
+  assert.equal(fetch.mock.callCount(), 1);
+  const [path, options] = fetch.mock.calls[0].arguments;
+  assert.equal(path, '/api/tasks/1/run');
+  assert.equal(options?.method, 'POST');
+  assert.deepEqual(JSON.parse(String(options?.body)), { revision: task.revision, requestId: run.requestId });
+
+  fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 504 }));
+  await assert.rejects(lookupRun(run), uncertain);
+  fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 404 }));
+  assert.equal(await lookupRun(run), null);
+  assert.deepEqual(await lookupRun(run), original);
+  assert.equal(fetch.mock.callCount(), 4);
+  for (const { arguments: [url, init] } of fetch.mock.calls.slice(1)) {
+    assert.equal(url, `/api/tasks/1/run?requestId=${run.requestId}`);
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.body, undefined);
   }
 });
 

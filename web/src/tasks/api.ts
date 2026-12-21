@@ -21,6 +21,17 @@ export function readTask(id: number) {
   return request<Task>(`tasks/${id}`, 'GET', undefined, AbortSignal.timeout(10_000));
 }
 
+// A missing record can mean the request is in flight or its history has expired.
+export async function lookupRun({ task, requestId }: Extract<Command, { kind: 'run' }>) {
+  try {
+    return await request<Run>(`tasks/${task.id}/run?requestId=${requestId}`, 'GET',
+      undefined, AbortSignal.timeout(10_000));
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function execute(input: Command) {
   const signal = AbortSignal.timeout(30_000);
   if (input.kind === 'run') {

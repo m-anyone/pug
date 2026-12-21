@@ -44,7 +44,7 @@ function Workspace({ snapshot, updatedAt }: { snapshot: Snapshot; updatedAt: num
         )}
         {(!draft || taskId) && <History key={sequence} timezone={snapshot.timezone} taskId={taskId} />}
       </Stack>
-      {command && <Confirm command={command} dismiss={() => ask(null)} done={done} />}
+      {command && <Confirm command={command} timezone={snapshot.timezone} dismiss={() => ask(null)} done={done} />}
       {leaving && <Discard stay={() => setLeaving(null)} leave={() => go(leaving, true)} />}
     </>
   );

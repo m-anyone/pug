@@ -6,6 +6,7 @@ import { execute, uncertain, type Command } from './api';
 import { definition } from './form';
 import { describe } from './plans';
 import { RootWarning } from './RootWarning';
+import { RunLookup } from './RunLookup';
 import { interpreters } from './types';
 
 const titles = { save: '确认保存任务', delete: '删除任务?', run: '立即运行?' };
@@ -39,25 +40,29 @@ function Details({ command }: { command: Command }) {
   );
 }
 
-export function Confirm({ command, dismiss, done }: {
+export function Confirm({ command, timezone, dismiss, done }: {
   command: Command;
+  timezone: string;
   dismiss: () => void;
   done: (result: Awaited<ReturnType<typeof execute>>) => void;
 }) {
   const client = useQueryClient();
   const claimed = useRef(false);
-  const mutation = useMutation({ mutationFn: execute });
+  const mutation = useMutation({ mutationFn: execute, retry: false });
   const retry = mutation.isError && uncertain(mutation.error);
+
+  // Once submission is uncertain, the only follow-up action for a run is a read.
+  if (command.kind === 'run' && retry) {
+    return <RunLookup command={command} timezone={timezone} dismiss={dismiss} />;
+  }
 
   function submit() {
     if (claimed.current) return;
-    // Reuse the original request ID if a user explicitly retries an ambiguous
-    // create or run. A second click on a pending confirmation is ignored.
     claimed.current = true;
     mutation.mutate(command, {
       onSuccess: done,
       onError() {
-        claimed.current = false;
+        if (command.kind !== 'run') claimed.current = false;
         void client.invalidateQueries({ queryKey: ['tasks'] });
         void client.invalidateQueries({ queryKey: ['task-runs'] });
       },
@@ -65,7 +70,7 @@ export function Confirm({ command, dismiss, done }: {
   }
 
   return (
-    <Modal opened centered title={titles[command.kind]} onClose={() => { if (!claimed.current) dismiss(); }}
+    <Modal opened centered title={titles[command.kind]} onClose={() => { if (!mutation.isPending) dismiss(); }}
       closeButtonProps={{ 'aria-label': '关闭', disabled: mutation.isPending }}>
       <Stack gap="md">
         <Details command={command} />
