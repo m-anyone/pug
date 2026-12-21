@@ -31,8 +31,7 @@ impl Identity {
             return Ok(Self::Dynamic);
         }
         ensure!(
-            name != "root"
-                && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && name
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')),
@@ -43,13 +42,19 @@ impl Identity {
             fields
                 .next()
                 .and_then(|v| v.parse::<u32>().ok())
-                .filter(|&id| id != 0 && id != u32::MAX)
-                .context("请选择普通用户和普通用户组")
+                .filter(|&id| id != u32::MAX)
+                .context("执行用户或用户组编号无效")
         };
-        Ok(Self::Local {
-            uid: read_id()?,
-            gid: read_id()?,
-        })
+        let uid = read_id()?;
+        let gid = read_id()?;
+        // Only the exact name authorized at dispatch may use the root IDs.
+        // Recheck the mapping when the worker resolves its saved snapshot.
+        if name == "root" {
+            ensure!(uid == 0 && gid == 0, "请核对 root 的用户和用户组编号");
+        } else {
+            ensure!(uid != 0 && gid != 0, "请选择普通用户和普通用户组");
+        }
+        Ok(Self::Local { uid, gid })
     }
 
     pub(super) fn apply(self, command: &mut Command) {
@@ -84,7 +89,9 @@ pub(crate) fn users(configured: &[String]) -> Vec<String> {
 
 pub(super) fn allowed(configured: &[String], passwd: &str) -> Vec<String> {
     let mut result = Vec::new();
-    for name in std::iter::once(DYNAMIC).chain(configured.iter().map(String::as_str)) {
+    // The first available account is the default for new tasks. Keep the
+    // operator's order and fall back to the systemd account.
+    for name in configured.iter().map(String::as_str).chain([DYNAMIC]) {
         if !result.iter().any(|s| s == name) && Identity::resolve(name, passwd).is_ok() {
             result.push(name.to_owned());
         }

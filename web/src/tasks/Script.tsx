@@ -1,6 +1,7 @@
 import { Group, NativeSelect, TextInput } from '@mantine/core';
 import { Check, SquareTerminal } from 'lucide-react';
 import { Code } from './Code';
+import { RootWarning } from './RootWarning';
 import { interpreters } from './types';
 import type { Fields } from './form';
 import styles from './editor.module.css';
@@ -43,6 +44,7 @@ export function Script({ fields, users, dirty, saved, patch }: {
         <TextInput label="超时 (分钟)" value={fields.timeout} type="number" min={1} max={1440} step={1}
           onChange={event => patch({ timeout: event.currentTarget.value })} />
       </div>
+      {!unavailable && <RootWarning user={fields.user} />}
     </>
   );
 }

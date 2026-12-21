@@ -30,6 +30,7 @@ export function TaskList({ snapshot, updatedAt, edit, run, remove, loading }: {
             <tbody>{tasks.map(task => {
               const enabled = task.plans.filter(p => p.enabled);
               const running = task.last?.status === 'running';
+              const unavailable = !snapshot.users.includes(task.user);
               return (
                 <tr key={task.id}>
                   <td data-label="任务名称">
@@ -47,9 +48,9 @@ export function TaskList({ snapshot, updatedAt, edit, run, remove, loading }: {
                   <td data-label="最近结果"><RunStatus run={task.last} /></td>
                   <td data-label="操作">
                     <Group justify="end" wrap="nowrap" gap={0}>
-                      <Tooltip label={running ? '运行中' : '立即运行'}>
+                      <Tooltip label={running ? '运行中' : unavailable ? '执行用户已不可用' : '立即运行'}>
                         <ActionIcon variant="subtle" size="lg" color="gray" aria-label={`运行 ${task.name}`}
-                          disabled={running || !!loading} onClick={() => run(task)}><Play size={16} /></ActionIcon>
+                          disabled={running || unavailable || !!loading} onClick={() => run(task)}><Play size={16} /></ActionIcon>
                       </Tooltip>
                       <Tooltip label="编辑">
                         <ActionIcon variant="subtle" size="lg" color="gray" aria-label={`编辑 ${task.name}`}

@@ -3,13 +3,14 @@ use super::*;
 const PASSWD: &str = "\
 root:x:0:0:root:/root:/bin/bash
 alias:x:0:1:alias:/root:/bin/bash
+admin:x:0:0:admin:/root:/bin/bash
 shared:x:101:0:test:/srv:/usr/sbin/nologin
 deploy:x:1234:2345:test:/home/deploy:/bin/bash
 123:x:123:123:numeric:/srv:/bin/bash";
 
 #[test]
 fn only_valid_local_accounts_or_the_reserved_dynamic_name() -> Result<()> {
-    for name in ["root", "alias", "shared", "missing", "123", "--uid=0", ""] {
+    for name in ["alias", "admin", "shared", "missing", "123", "--uid=0", ""] {
         assert!(Identity::resolve(name, PASSWD).is_err(), "{name}");
     }
     assert_eq!(
@@ -24,9 +25,42 @@ fn only_valid_local_accounts_or_the_reserved_dynamic_name() -> Result<()> {
     assert!(Identity::resolve("pug-task", collision).is_err());
     assert!(identity::allowed(&[], collision).is_empty());
     assert_eq!(
-        identity::allowed(&["root".into(), "pug-task".into()], PASSWD),
+        identity::allowed(&["pug-task".into()], PASSWD),
         ["pug-task"]
     );
+    Ok(())
+}
+
+#[test]
+fn root_requires_explicit_permission_and_matching_local_ids() -> Result<()> {
+    let configured = [
+        "missing", "root", "deploy", "admin", "alias", "shared", "0", "root",
+    ]
+    .map(String::from);
+    assert_eq!(identity::allowed(&[], PASSWD), ["pug-task"]);
+    assert_eq!(
+        identity::allowed(&configured, PASSWD),
+        ["root", "deploy", "pug-task"]
+    );
+    assert_eq!(
+        identity::allowed(&["deploy".into(), "root".into()], PASSWD),
+        ["deploy", "root", "pug-task"]
+    );
+    for passwd in ["", "root:x:0:1::/:", "root:x:1:0::/:", "root:x:1:1::/:"] {
+        assert!(Identity::resolve("root", passwd).is_err());
+        assert_eq!(identity::allowed(&configured, passwd), ["pug-task"]);
+    }
+    let root = Identity::resolve("root", PASSWD)?;
+    let cmd = service(1, "sh", root, Duration::from_secs(60))?;
+    let args = cmd.as_std().get_args().collect::<Vec<_>>();
+    for required in [
+        "--uid=0",
+        "--gid=0",
+        "--property=WorkingDirectory=~",
+        "--property=NoNewPrivileges=yes",
+    ] {
+        assert!(args.iter().any(|s| *s == required), "{required}");
+    }
     Ok(())
 }
 

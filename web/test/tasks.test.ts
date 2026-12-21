@@ -28,6 +28,23 @@ test('manual drafts respect account, name, timeout and UTF-8 byte limits', () =>
   ]) assert.ok(problem({ ...valid, ...patch }, snapshot.users));
 });
 
+test('new tasks use the first available account, restored tasks keep their saved user', () => {
+  const granted = { ...snapshot, users: ['root', 'backup', 'pug-task'] };
+  const draft = edit(granted);
+  assert.equal(draft.fields.user, 'root');
+  assert.equal(edit({ ...snapshot, users: ['backup', 'root', 'pug-task'] }).fields.user, 'backup');
+  assert.equal(edit({ ...snapshot, users: [] }).fields.user, '');
+  assert.equal(edit(granted, task).fields.user, 'pug-task');
+  const fields = { ...draft.fields, name: task.name, code: task.code };
+  assert.equal(problem(fields, granted.users), null);
+  assert.equal(definition(fields).user, 'root');
+
+  const restored = edit(snapshot, { ...task, user: 'root' });
+  assert.equal(restored.fields.user, 'root');
+  assert.ok(problem(restored.fields, snapshot.users));
+  assert.equal(problem(restored.fields, granted.users), null);
+});
+
 test('drafts retain the original revision and timezone across external edits and deletion', () => {
   const draft = edit(snapshot, task);
   assert.equal('code' in summary(task), false);

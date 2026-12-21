@@ -14,8 +14,10 @@ https = ""
 no_proxy = ""
 
 [tasks]
-# Additional local accounts allowed to run scripts, e.g. ["backup"].
-# The default pug-task account is managed by systemd.
+# List local accounts in priority order, e.g. ["backup", "reporter"].
+# New tasks use the first available account, then systemd's pug-task.
+# Adding "root" lets panel administrators run arbitrary scripts as root.
+# Putting it first makes root the default for new tasks.
 users = []
 
 [log]

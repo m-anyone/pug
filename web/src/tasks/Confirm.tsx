@@ -5,6 +5,7 @@ import { Failure } from '../shared/Feedback';
 import { execute, uncertain, type Command } from './api';
 import { definition } from './form';
 import { describe } from './plans';
+import { RootWarning } from './RootWarning';
 import { interpreters } from './types';
 
 const titles = { save: '确认保存任务', delete: '删除任务?', run: '立即运行?' };
@@ -21,6 +22,7 @@ function Details({ command }: { command: Command }) {
       ) : (
         <>
           <Text size="sm">以 {task.user} 运行 {interpreters[task.interpreter]}, 超时 {task.timeout} 分钟.</Text>
+          <RootWarning user={task.user} />
           {command.kind === 'run' ? <Text size="sm">将立即执行已保存的脚本.</Text> : (
             active.length ? (
               <>

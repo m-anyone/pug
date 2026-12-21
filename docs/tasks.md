@@ -32,16 +32,20 @@
 
 编辑器按所选解释器 `/bin/bash`, `/bin/sh` 或 `/usr/bin/python3` 切换语法高亮. 请在主机上安装对应解释器. 脚本最大 64 KiB, 标准输入为 `/dev/null`. 超时可设为 1 到 1440 分钟, 默认 10 分钟. 超时后 systemd 会终止脚本及其子进程.
 
-默认用户 `pug-task` 由 systemd 动态分配. 使用它的任务共享 systemd 管理的工作目录 `/var/lib/pug-task` (`$HOME`). 每次运行使用独立的临时目录.
+新建任务按 [`/opt/pug/config.toml`](../config.example.toml) 中 `[tasks].users` 的顺序, 默认选中第一个可用的本地用户. 列表为空或其中的用户都不可用时, 默认选中 `pug-task`. 已保存的任务始终使用各自指定的执行用户.
 
-如需使用已有的本地普通用户, 例如 `reporter`, 请在 [`/opt/pug/config.toml`](../config.example.toml) 中配置允许的用户.
+`pug-task` 由 systemd 在运行时动态分配. 请为它保留这个用户名, 已有同名本地账号时该选项会被跳过. 使用它的任务共享工作目录 `/var/lib/pug-task` (`$HOME`). 每次运行使用独立的临时目录.
+
+如需允许本机的 `reporter` 和 `root`, 可按以下顺序配置.
 
 ```toml
 [tasks]
-users = ["reporter"]
+users = ["reporter", "root"]
 ```
 
-执行 `sudo pug restart` 后, 在"执行用户"中选择该用户并保存. 本地用户使用自己的主目录作为工作目录和 `$HOME`. 请确认该目录可用, 并仅授予脚本需要的权限. 执行用户失效时, 定时运行会记为"已跳过".
+**将 `root` 加入列表即授权面板管理员以系统最高权限执行任意脚本.** Pug 要求本机 `root` 的 UID 和 GID 均为 0. 上例中, 如果 `reporter` 不可用, 新建任务会默认选中 `root`. 将 `root` 放在首位也会使它成为默认用户. 请核对脚本及其调用的程序, 仅授予任务需要的权限.
+
+修改配置后执行 `sudo pug restart`, 在"执行用户"中核对账号并保存. 本地用户使用自己的主目录作为工作目录和 `$HOME`. 移除授权并重启后, 相关任务保留原执行用户, 手动运行会被拒绝, 定时触发记为"已跳过". 已启动的脚本继续运行.
 
 ## 数据和运行记录
 
