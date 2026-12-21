@@ -1,7 +1,8 @@
-import { Activity, CalendarClock, Server, Settings } from 'lucide-react';
+import { Activity, CalendarClock, Server, Settings, SquareTerminal } from 'lucide-react';
 
 export const pages = [
   { to: '/', label: '状态', icon: Activity },
+  { to: '/tasks', label: '定时任务', icon: SquareTerminal },
   { to: '/reboot', label: '重启计划', icon: CalendarClock },
   { to: '/system', label: '系统', icon: Server },
   { to: '/settings', label: '设置', icon: Settings },

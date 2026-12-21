@@ -6,7 +6,7 @@ import { Failure, Pending } from '../shared/Feedback';
 import { localTime } from '../shared/format';
 import shared from '../shared/shared.module.css';
 import { clockDuration, powerCycles, type HistoryData } from './cycles';
-import { useClock } from './useClock';
+import { useClock } from '../shared/useClock';
 import styles from './history.module.css';
 
 function LiveDuration({ seconds, updatedAt }: { seconds: number; updatedAt: number }) {

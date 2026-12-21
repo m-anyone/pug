@@ -5,9 +5,11 @@ import { readSession, replaceSession } from '../api/client';
 import { Failure, Pending } from '../shared/Feedback';
 import { Status } from '../status/Status';
 import { Layout } from './Layout';
+import { pages } from './sidebar';
 import styles from './app.module.css';
 
 const System = lazy(() => import('../system/System'));
+const Tasks = lazy(() => import('../tasks/Tasks'));
 const Reboot = lazy(() => import('../reboot/Reboot'));
 const Settings = lazy(() => import('../settings/Settings'));
 const Login = lazy(() => import('../login/Login'));
@@ -54,11 +56,12 @@ export function App() {
   }
 
   const from = location.state?.from;
-  const redirect = ['/reboot', '/system', '/settings'].includes(from) ? from : '/';
+  const redirect = pages.find(page => page.to === from)?.to ?? '/';
   return (
     <Layout username={session.data.username}>
       <Routes>
         <Route path="/" element={<Status />} />
+        <Route path="/tasks" element={<Suspense fallback={<Pending />}><Tasks /></Suspense>} />
         <Route path="/reboot" element={<Suspense fallback={<Pending />}><Reboot /></Suspense>} />
         <Route path="/system" element={<Suspense fallback={<Pending />}><System /></Suspense>} />
         <Route path="/settings" element={

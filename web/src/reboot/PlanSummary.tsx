@@ -4,7 +4,7 @@ import { localTime } from '../shared/format';
 import shared from '../shared/shared.module.css';
 import { nextReboot } from './next';
 import type { Schedule } from './plans';
-import { useClock } from './useClock';
+import { useClock } from '../shared/useClock';
 import styles from './summary.module.css';
 
 export function PlanSummary({ saved, updatedAt }: { saved: Schedule; updatedAt: number }) {
