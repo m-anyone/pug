@@ -1,0 +1,229 @@
+"""Exercise the real installer on a clean, disposable Linux systemd VM."""
+
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+from restore_tasks import ARTIFACT, TaskProbe
+
+ROOT = Path("/opt/pug")
+CLI = Path("/usr/local/bin/pug")
+PROGRAM = Path("/usr/local/lib/pug")
+UNITS = Path("/etc/systemd/system")
+TIMER = "pug-reboot.timer"
+WORKSPACE = ARTIFACT.parent
+PRIVATE = Path("/var/lib/private/pug-task")
+LOCAL = Path("/var/lib/pug")
+RUN_DB = LOCAL / "task-runs.db"
+SESSIONS = LOCAL / "sessions.db"
+HOST_FILES = [CLI, PROGRAM, Path("/var/cache/pug"), UNITS / "pug.service",
+              UNITS / TIMER, UNITS / "pug-reboot.service", LOCAL]
+DROP_IN = UNITS / "pug.service.d"
+
+
+def run(*args, input=None):
+    return subprocess.run(args, input=input, stdout=subprocess.PIPE, check=True).stdout
+
+
+def require_empty_host():
+    # This test purges its own fixture. Refuse existing installations, including
+    # dangling links, leftover data and services managed outside /etc.
+    if sys.platform != "linux" or os.geteuid() != 0 or not __debug__:
+        raise SystemExit("Run with python3 as root on a disposable Linux VM")
+    for path in [ROOT, WORKSPACE, PRIVATE, DROP_IN, *HOST_FILES]:
+        if os.path.lexists(path):
+            raise SystemExit(f"Expected a clean VM, found {path}")
+    for path in [Path("/etc/passwd"), Path("/etc/group")]:
+        if any(line.startswith("pug-task:") for line in path.read_text().splitlines()):
+            raise SystemExit(f"Expected a free dynamic user name in {path}")
+    for unit in ["pug.service", TIMER, "pug-reboot.service"]:
+        state = subprocess.run(["systemctl", "show", "-p", "LoadState", "--value", unit],
+                               stdout=subprocess.PIPE)
+        if state.stdout.strip() != b"not-found":
+            raise SystemExit(f"Expected an unused unit name: {unit}")
+
+
+def check_rollback(binary, port):
+    # Fail after creating the database and service, then retry on a clean host.
+    DROP_IN.mkdir()
+    guard = DROP_IN / "rollback.conf"
+    try:
+        guard.write_text(f"[Unit]\nAssertPathExists=!{ROOT}/config.toml\n")
+        attempt = subprocess.run([binary, "install", "--port", str(port)], capture_output=True)
+        assert attempt.returncode and b"pug.service" in attempt.stderr, attempt.stderr
+        assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+    finally:
+        guard.unlink(missing_ok=True)
+        DROP_IN.rmdir()
+        run("systemctl", "daemon-reload")
+
+
+def check_isolation():
+    for path in [LOCAL, RUN_DB, SESSIONS]:
+        meta = path.lstat()
+        assert meta.st_uid == 0 and meta.st_mode & 0o077 == 0, path
+    # Also exercise access checks under a real unprivileged identity.
+    run("systemd-run", "--wait", "--pipe", "--collect", "--quiet", "--uid=nobody",
+        "--", "/bin/sh", "-eu", input=b"""
+        test "$(id -u)" != 0
+        test ! -r /opt/pug/config.toml
+        test ! -r /opt/pug/data/pug.db
+        for db in /var/lib/pug/task-runs.db /var/lib/pug/sessions.db; do
+            test ! -r "$db"
+            test ! -r "$db-wal"
+            test ! -r "$db-shm"
+        done
+        test ! -r /var/lib/pug-task/restore-probe
+        """)
+
+
+def check_portable(*, reboot):
+    # After a successful stop, the database must stand on its own.
+    data = ROOT / "data"
+    assert {p.name for p in ROOT.iterdir()} == {"config.toml", "data"}
+    assert data.is_dir() and not data.is_symlink()
+    expected = {"pug.db", "reboot.json"} if reboot else {"pug.db"}
+    actual = {p.name for p in data.iterdir()}
+    assert actual == expected, actual
+    for path in [ROOT / "config.toml", *data.iterdir()]:
+        assert path.is_file() and not path.is_symlink(), path
+
+
+def local_bytes(db):
+    # The local databases may still have committed pages in their own WAL.
+    wal = db.with_suffix(".db-wal")
+    return db.read_bytes() + (wal.read_bytes() if wal.is_file() else b"")
+
+
+def check_archive(probe, archive):
+    token = probe.cookie.split("=", 1)[1].encode("ascii")
+    digest = bytes.fromhex(run("sha256sum", input=token).split()[0].decode("ascii"))
+    marker = probe.output.strip().encode("ascii")
+    sessions, runs = local_bytes(SESSIONS), local_bytes(RUN_DB)
+    assert digest in sessions and digest not in runs and digest not in archive
+    assert marker in runs and marker not in sessions and marker not in archive
+    assert all(token not in data for data in (sessions, runs, archive))
+
+
+def check_network(probe, configured=()):
+    # Compare with live hardware. Restoring a server can change every interface.
+    cards = {p.name for p in Path("/sys/class/net").iterdir() if p.name not in ("lo", "lo0")}
+    result = probe.request("network")
+    assert {i["name"] for i in result["interfaces"]} == cards
+    assert isinstance(result["dns"], list)
+    radios = {item["name"] for item in result["interfaces"] if item["kind"] == "wifi"}
+    devices = probe.request("network/wifi")
+    assert {d["name"] for d in devices} == radios
+    for d in devices:
+        minutes = 15 if d["name"] in configured else 60
+        assert d["reconnect"]["minutes"] == minutes and not d["reconnect"]["enabled"]
+        assert all("password" not in profile for profile in d["saved"])
+    assert all(row["name"] in radios for row in probe.request("network/history")["items"])
+    return {d["name"] for d in devices if not d["issue"]}
+
+
+def run_fixture(binary):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    check_rollback(binary, port)
+    credentials = run(binary, "install", "--port", str(port), "--base-path", "/restore/")
+    day = (time.localtime().tm_wday + 3) % 7 + 1
+    probe = TaskProbe(port, credentials, day)
+    # Change only the host-local interval. Keep reconnection disabled throughout
+    # the restore drill so the VM retains its current network connections.
+    configured = check_network(probe)
+    for name in configured:
+        probe.request("network/wifi", {"name": name, "action": "reconnect",
+                      "enabled": False, "minutes": 15}, expected=204)
+    old_run = probe.execute()
+    run(CLI, "restart")
+    probe.check_local_run(old_run)
+    check_network(probe, configured)
+    run(CLI, "install")
+    probe.check_local_run(old_run)
+    check_network(probe, configured)
+    check_isolation()
+    username = run(CLI, "username")
+    run(CLI, "stop")
+    check_portable(reboot=False)
+    config = (ROOT / "config.toml").read_bytes()
+    # Exercise timer installation with a date several days in the future.
+    plan = ROOT / "data/reboot.json"
+    plan.write_text('[{"time":"04:37","days":[%d],"enabled":true}]' % day)
+    original = plan.read_bytes()
+    check_portable(reboot=True)
+    archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
+    check_archive(probe, archive)
+    old_output = probe.output
+    run(CLI, "uninstall", "--purge", input=b"y\n")
+    assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+    # Remove just the test artifact to simulate a fresh host. The backup
+    # must carry the task definition without bringing its files back.
+    assert ARTIFACT.read_bytes() == b"result\n"
+    ARTIFACT.unlink()
+    run("tar", "-C", "/opt", "-xpf", "-", input=archive)
+    check_portable(reboot=True)
+
+    # A failed restore must keep the saved configuration and data for retry.
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", port))
+        busy.listen()
+        attempt = subprocess.run([binary, "install"], capture_output=True)
+        assert attempt.returncode and b"Cannot listen" in attempt.stderr
+        assert not any(os.path.lexists(p) for p in HOST_FILES)
+    for installer in [binary, CLI]:
+        run(installer, "install")
+        if installer == binary:
+            probe.request("session", expected=401)
+            probe.sign_in()
+            new_run = probe.execute()
+            # A new host may reuse the first run's numeric ID.
+            assert probe.output != old_output
+        else:
+            probe.check_local_run(new_run)
+        check_network(probe)
+        assert CLI.readlink() == PROGRAM / "pug"
+        assert run(CLI, "username") == username
+        assert (ROOT / "config.toml").read_bytes() == config
+        assert plan.read_bytes() == original
+        for unit in ["pug.service", TIMER]:
+            run("systemctl", "is-active", "--quiet", unit)
+            run("systemctl", "is-enabled", "--quiet", unit)
+        assert b"04:37:00" in (UNITS / TIMER).read_bytes()
+        assert b"/usr/local/lib/pug/pug scheduled-reboot" in (UNITS / "pug-reboot.service").read_bytes()
+    check_isolation()
+    run(CLI, "stop")
+    check_portable(reboot=True)
+    run(CLI, "start")
+    probe.check_local_run(new_run)
+    run(CLI, "uninstall")
+    run(binary, "install")
+    probe.request("session", expected=401)
+    probe.sign_in()
+    task = probe.request(probe.task)
+    assert not any(plan["enabled"] for plan in task["plans"])
+    assert task["last"] is None and not probe.request("tasks/runs")
+    run(CLI, "uninstall", "--purge", input=b"y\n")
+    assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+    ARTIFACT.unlink()
+    print("Pug restore test passed")
+
+
+def exercise(binary):
+    require_empty_host()
+    try:
+        run_fixture(binary)
+    finally:
+        # Preserve the fixture for diagnosis while disarming any test timer.
+        if (UNITS / TIMER).is_file():
+            run("systemctl", "disable", "--now", TIMER)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: python3 scripts/restore_test.py /path/to/pug")
+    exercise(Path(sys.argv[1]).resolve(strict=True))
