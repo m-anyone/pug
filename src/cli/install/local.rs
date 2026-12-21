@@ -8,7 +8,7 @@ use std::{
 };
 
 pub(super) const DIR: &str = "/var/lib/pug";
-const DATABASES: [&str; 1] = ["task-runs.db"];
+const DATABASES: [&str; 2] = ["task-runs.db", "sessions.db"];
 
 fn files(dir: &Path) -> impl Iterator<Item = PathBuf> {
     DATABASES.into_iter().flat_map(move |name| {
@@ -31,7 +31,7 @@ fn managed(dir: &Path) -> Result<bool> {
         );
         return Ok(false);
     }
-    // Validate the database and its sidecars before changing any file.
+    // Validate both databases and their sidecars before changing any file.
     for file in files(dir) {
         if paths::exists(&file)? {
             paths::check_file(&file)?;
@@ -45,25 +45,25 @@ fn managed(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
-pub(crate) fn prepare() -> Result<PathBuf> {
+pub(crate) fn prepare() -> Result<(PathBuf, PathBuf)> {
     prepare_in(Path::new(DIR))
 }
 
-fn prepare_in(dir: &Path) -> Result<PathBuf> {
+fn prepare_in(dir: &Path) -> Result<(PathBuf, PathBuf)> {
     let owned = managed(dir)?;
     paths::private_dir(dir)?;
     if !owned {
         paths::create(&dir.join(paths::MARKER), b"Pug\n", 0o600)?;
     }
-    let [history] = DATABASES.map(|name| dir.join(name));
+    let [history, sessions] = DATABASES.map(|name| dir.join(name));
     for file in files(dir) {
         if paths::exists(&file)? {
             fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
-        } else if file == history {
+        } else if file == history || file == sessions {
             paths::create(&file, &[], 0o600)?;
         }
     }
-    Ok(history)
+    Ok((history, sessions))
 }
 
 pub(super) fn purge() -> Result<()> {
@@ -90,17 +90,22 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn prepare_keeps_existing_data_and_protects_the_local_database() -> Result<()> {
+    fn prepare_keeps_existing_data_and_protects_both_databases() -> Result<()> {
         let root = tempfile::tempdir()?;
         let dir = root.path().join("pug");
-        let history = prepare_in(&dir)?;
+        let (history, sessions) = prepare_in(&dir)?;
         assert_eq!(history, dir.join("task-runs.db"));
+        assert_eq!(sessions, dir.join("sessions.db"));
         assert_eq!(dir.metadata()?.mode() & 0o777, 0o700);
+        assert_eq!(sessions.metadata()?.mode() & 0o777, 0o600);
         assert_eq!(history.metadata()?.mode() & 0o777, 0o600);
-        assert_eq!(fs::read_dir(&dir)?.count(), 2); // marker and history
+        assert_eq!(fs::read_dir(&dir)?.count(), 3); // marker and two databases
+        // A host upgraded from a version with only the run database.
         fs::write(&history, b"runs")?;
+        fs::remove_file(&sessions)?;
         prepare_in(&dir)?;
         assert_eq!(fs::read(&history)?, b"runs");
+        assert_eq!(fs::read(&sessions)?, b"");
         for file in files(&dir) {
             fs::write(&file, b"keep")?;
             fs::set_permissions(file, fs::Permissions::from_mode(0o644))?;
@@ -114,6 +119,7 @@ mod tests {
         assert!(!dir.exists());
         prepare_in(&dir)?;
         assert_eq!(fs::read(history)?, b"");
+        assert_eq!(fs::read(sessions)?, b"");
         Ok(())
     }
 
@@ -125,11 +131,7 @@ mod tests {
         fs::write(dir.join("task-runs.db"), b"unrelated")?;
         assert!(clear(&dir).is_err());
         fs::write(dir.join(paths::MARKER), b"Pug\n")?;
-        for name in [
-            "task-runs.db-wal",
-            "task-runs.db-shm",
-            "task-runs.db-journal",
-        ] {
+        for name in ["task-runs.db-wal", "sessions.db", "sessions.db-journal"] {
             let link = dir.join(name);
             symlink(root.path().join("missing"), &link)?;
             assert!(prepare_in(&dir).is_err());
@@ -138,7 +140,7 @@ mod tests {
         }
         let outside = root.path().join("outside");
         fs::write(&outside, b"private")?;
-        fs::hard_link(&outside, dir.join("task-runs.db-shm"))?;
+        fs::hard_link(&outside, dir.join("sessions.db-shm"))?;
         assert!(prepare_in(&dir).is_err());
         assert!(clear(&dir).is_err());
         assert_eq!(fs::read(dir.join("task-runs.db"))?, b"unrelated");

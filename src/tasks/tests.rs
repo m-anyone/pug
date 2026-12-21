@@ -81,6 +81,34 @@ async fn admission_is_exclusive_and_uses_the_saved_revision() -> anyhow::Result<
 }
 
 #[tokio::test]
+async fn cli_reset_revokes_in_flight_task_writes_and_manual_runs() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pug.db");
+    let db = Accounts::open(&path, true).await?;
+    let (name, password) = db.initialize().await?.unwrap();
+    let token = db.login(&name, password).await?.unwrap();
+    let tasks = Tasks::new(db.pool(), &config::Tasks::default());
+    let zone = system::local_timezone();
+    let task = tasks.save(&token, None, example(), &zone, None).await?;
+
+    // The HTTP layer accepted the token before the CLI changed the account.
+    let cli = Accounts::open(&path, false).await?;
+    cli.reset(Some("next-admin"), None).await?;
+    assert!(matches!(
+        tasks
+            .claim(task.id, &task.revision, Trigger::Manual(&token, None))
+            .await,
+        Err(Error::Expired)
+    ));
+    assert!(matches!(
+        tasks.delete(&token, task.id, &task.revision).await,
+        Err(Error::Expired)
+    ));
+    assert!(tasks.get(task.id).await?.last.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;

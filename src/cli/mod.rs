@@ -68,8 +68,8 @@ pub async fn run() -> Result<()> {
                 .with_ansi(false)
                 .init();
             ensure!(Path::new(DATABASE).is_file(), "Run pug install first");
-            let history = install::local::prepare()?;
-            let db = Accounts::with_local(Path::new(DATABASE), &history).await?;
+            let (history, sessions) = install::local::prepare()?;
+            let db = Accounts::with_local(Path::new(DATABASE), &history, &sessions).await?;
             db.username().await?;
             http::serve(cfg, db).await?;
         }
@@ -78,6 +78,9 @@ pub async fn run() -> Result<()> {
             install::check_root(Path::new(ROOT))?;
             if matches!(command, Command::Stop) {
                 manage::systemctl(&["stop", "pug.service"])?;
+                // Hold both locks until SQLite finishes the portable snapshot.
+                let _service = lock::service()?;
+                Accounts::prepare_backup(Path::new(DATABASE)).await?;
             } else {
                 let cfg = config()?;
                 cfg.proxy.client()?;

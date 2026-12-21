@@ -103,8 +103,6 @@ async fn session_guards_settings_stream_and_updates() -> Result<()> {
 
 #[tokio::test]
 async fn api_requests_renew_live_sessions_while_background_checks_preserve_expiry() -> Result<()> {
-    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
-
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("test.db");
     let db = Accounts::open(&path, true).await?;
@@ -116,15 +114,14 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
         "{}={token}",
         session::cookie_name(cfg.http.base_path.as_str())
     );
-    let app = router(&cfg, db)?;
+    let app = router(&cfg, db.clone())?;
 
     // Move the deadline close to expiry without waiting for a real timeout.
-    let mut conn =
-        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path)).await?;
-    let start: i64 =
-        sqlx::query_scalar("UPDATE session SET expires = unixepoch() + 60 RETURNING unixepoch()")
-            .fetch_one(&mut conn)
-            .await?;
+    let start: i64 = sqlx::query_scalar(
+        "UPDATE sessions.session SET expires = unixepoch() + 60 RETURNING unixepoch()",
+    )
+    .fetch_one(db.pool())
+    .await?;
     for path in [
         "/ops/pug/api/session",
         "/ops/pug/api/status",
@@ -137,8 +134,8 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
         let response = call(&app, path, "GET", Value::Null, &cookie).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
-    let expires: i64 = sqlx::query_scalar("SELECT expires FROM session")
-        .fetch_one(&mut conn)
+    let expires: i64 = sqlx::query_scalar("SELECT expires FROM sessions.session")
+        .fetch_one(db.pool())
         .await?;
     assert_eq!(expires, start + 60);
 
@@ -147,16 +144,19 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
     let path = "/ops/pug/api/system";
     let response = call(&app, path, "PUT", body.clone(), &cookie).await;
     assert_eq!(response.status(), StatusCode::PRECONDITION_REQUIRED);
-    let (expires, now): (i64, i64) = sqlx::query_as("SELECT expires, unixepoch() FROM session")
-        .fetch_one(&mut conn)
-        .await?;
+    let (expires, now): (i64, i64) =
+        sqlx::query_as("SELECT expires, unixepoch() FROM sessions.session")
+            .fetch_one(db.pool())
+            .await?;
     assert!((start..=now).contains(&(expires - crate::auth::SESSION_SECONDS)));
 
-    sqlx::query("UPDATE session SET expires = unixepoch()")
-        .execute(&mut conn)
+    sqlx::query("UPDATE sessions.session SET expires = unixepoch()")
+        .execute(db.pool())
         .await?;
+    assert!(db.session(&token).await?.is_none());
     let expired = call(&app, path, "PUT", body, &cookie).await;
     assert_eq!(expired.status(), StatusCode::UNAUTHORIZED);
+    assert!(db.session(&token).await?.is_none());
     Ok(())
 }
 

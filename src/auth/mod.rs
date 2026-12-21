@@ -1,12 +1,12 @@
+mod backup;
 mod change;
 mod password;
+mod session;
 mod storage;
 
 use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result};
-use rand::RngCore;
-use sha2::{Digest, Sha256};
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
@@ -31,14 +31,17 @@ impl Accounts {
         if !initialize {
             return Self::portable(file, false).await;
         }
-        Self::with_local(file, &file.with_extension("task-runs.db")).await
+        Self::with_local(
+            file,
+            &file.with_extension("task-runs.db"),
+            &file.with_extension("sessions.db"),
+        )
+        .await
     }
 
-    pub(crate) async fn with_local(file: &Path, history: &Path) -> Result<Self> {
-        let db = Self::connect(file, true, Some(history)).await?;
-        sqlx::query("PRAGMA history.journal_mode=WAL")
-            .execute(&db.0)
-            .await?;
+    pub(crate) async fn with_local(file: &Path, history: &Path, sessions: &Path) -> Result<Self> {
+        let db = Self::connect(file, true, Some((history, sessions))).await?;
+        storage::initialize(&db.0).await?;
         crate::network::initialize(&db.0).await?;
         Ok(db)
     }
@@ -48,15 +51,15 @@ impl Accounts {
         Self::connect(file, initialize, None).await
     }
 
-    async fn connect(file: &Path, initialize: bool, local: Option<&Path>) -> Result<Self> {
+    async fn connect(file: &Path, initialize: bool, local: Option<(&Path, &Path)>) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(file)
             .create_if_missing(initialize)
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(5));
         let mut pool = SqlitePoolOptions::new().max_connections(4);
-        if let Some(history) = local {
-            pool = storage::attach(pool, history)?;
+        if let Some((history, sessions)) = local {
+            pool = storage::attach(pool, history, sessions)?;
         }
         let pool = pool
             .connect_with(options)
@@ -101,83 +104,6 @@ impl Accounts {
                 .await?,
         )
     }
-
-    pub async fn login(&self, username: &str, password: String) -> Result<Option<String>> {
-        if validate_username(username).is_err() || password.len() > 1024 {
-            return Ok(None);
-        }
-        let (user, hash, revision): (String, String, i64) = sqlx::query_as(
-            "SELECT username, password_hash, revision FROM administrator WHERE id=1",
-        )
-        .fetch_one(&self.0)
-        .await?;
-        if !password::verify(password, hash).await? || username != user {
-            return Ok(None);
-        }
-        let mut random = [0; 32];
-        rand::rngs::OsRng.fill_bytes(&mut random);
-        let token = hex::encode(random);
-        let mut tx = self.0.begin().await?;
-        sqlx::query("DELETE FROM session WHERE expires <= unixepoch()")
-            .execute(&mut *tx)
-            .await?;
-        // Credentials may have changed while Argon2 was checking the old password.
-        let result = sqlx::query(
-            "INSERT INTO session (token_hash, expires)
-             SELECT ?, unixepoch() + ? FROM administrator WHERE revision = ?",
-        )
-        .bind(digest(&token))
-        .bind(SESSION_SECONDS)
-        .bind(revision)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok((result.rows_affected() == 1).then_some(token))
-    }
-
-    pub async fn session(&self, token: &str) -> Result<Option<String>> {
-        let mut conn = self.0.acquire().await?;
-        Self::session_on(&mut conn, token).await
-    }
-
-    pub(crate) async fn session_on(
-        conn: &mut sqlx::SqliteConnection,
-        token: &str,
-    ) -> Result<Option<String>> {
-        if token.len() != 64 {
-            return Ok(None);
-        }
-        Ok(sqlx::query_scalar("SELECT username FROM administrator, session WHERE token_hash=? AND expires > unixepoch()")
-            .bind(digest(token)).fetch_optional(conn).await?)
-    }
-
-    pub async fn renew_session(&self, token: &str) -> Result<Option<String>> {
-        if token.len() != 64 {
-            return Ok(None);
-        }
-        // Check and extend the live session atomically with the server clock.
-        Ok(sqlx::query_scalar(
-            "UPDATE session SET expires = unixepoch() + ?
-             WHERE token_hash = ? AND expires > unixepoch()
-             RETURNING (SELECT username FROM administrator WHERE id = 1)",
-        )
-        .bind(SESSION_SECONDS)
-        .bind(digest(token))
-        .fetch_optional(&self.0)
-        .await?)
-    }
-
-    pub async fn logout(&self, token: &str) -> Result<()> {
-        sqlx::query("DELETE FROM session WHERE token_hash=?")
-            .bind(digest(token))
-            .execute(&self.0)
-            .await?;
-        Ok(())
-    }
-}
-
-fn digest(token: &str) -> Vec<u8> {
-    Sha256::digest(token.as_bytes()).to_vec()
 }
 
 #[cfg(test)]
