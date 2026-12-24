@@ -1,18 +1,22 @@
 import { useQuery } from '@tanstack/react-query';
 import { Box, Button, Group, Menu, Stack } from '@mantine/core';
+import { useLocalStorage } from '@mantine/hooks';
 import { Archive, ChevronDown, List, Power, SquareTerminal } from 'lucide-react';
 import { request } from '../api/client';
 import { Failure, Pending } from '../shared/Feedback';
+import { basePath } from '../shared/path';
 import shared from '../shared/shared.module.css';
 import { Confirm, Discard } from './Confirm';
 import { Editor } from './Editor';
 import { History } from './History';
+import { taskOrderPreference, type TaskOrder } from './rows';
 import { TaskList } from './TaskList';
 import { useWorkspace } from './useWorkspace';
 import { presetNames, type Snapshot } from './types';
 import styles from './tasks.module.css';
 
 function Workspace({ snapshot }: { snapshot: Snapshot }) {
+  const [order, setOrder] = useLocalStorage<TaskOrder>(taskOrderPreference(basePath()));
   const { command, ask, done, draft, setDraft, go, leaving, setLeaving, load, select, refresh, save, run, remove }
     = useWorkspace(snapshot);
   const taskId = draft?.base?.id;
@@ -48,7 +52,7 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
             save={save} run={run} refresh={refresh} loading={load.isPending}
             cancel={() => go(draft.base ? 'restore' : 'list')} />
         ) : (
-          <TaskList snapshot={snapshot} edit={select} run={run}
+          <TaskList snapshot={snapshot} order={order} setOrder={setOrder} edit={select} run={run}
             remove={remove} loading={load.isPending ? load.variables : undefined} />
         )}
         {(!draft || taskId) && <History key={sequence} timezone={snapshot.timezone} taskId={taskId} />}
