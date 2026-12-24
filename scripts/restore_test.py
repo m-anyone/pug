@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+from restore_logs import LogProbe, check_command, check_worker_log
 from restore_reboot import LEGACY, REBOOT, TIMER, UNITS, WANTS, RebootProbe, seed_legacy
 from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
 
@@ -162,6 +163,8 @@ def check_session_swap(binary, source, archive, day):
     run(CLI, "start")
     local.request("session", expected=401)
     local.sign_in()
+    # The host keeps the audit event when the portable account is restored.
+    check_command(local, "auth", "重置管理员用户名")
 
 
 def check_network(probe, configured=()):
@@ -196,6 +199,7 @@ def run_fixture(binary):
     credentials = run(binary, "install", "--port", str(port), "--base-path", "/restore/")
     day = (time.localtime().tm_wday + 3) % 7 + 1
     probe = TaskProbe(port, credentials, day)
+    logs = LogProbe(probe, RUN_DB)
     # Change only the host-local interval. Keep reconnection disabled throughout
     # the restore drill so the VM retains its current network connections.
     profiles = check_network(probe)
@@ -212,11 +216,15 @@ def run_fixture(binary):
     config_path.write_bytes(config)
     run(CLI, "restart")
     probe.check_local_run(old_run)
+    logs.check_retained()
+    check_command(probe, "system", "重启 Pug 服务")
     root.save()
     root.execute()
     assert check_network(probe, profiles) == profiles
     run(CLI, "install")
     probe.check_local_run(old_run)
+    logs.check_retained()
+    check_command(probe, "system", "安装或修复 Pug", count=2)
     assert check_network(probe, profiles) == profiles
     check_isolation()
     username = run(CLI, "username")
@@ -233,6 +241,7 @@ def run_fixture(binary):
     seed_legacy(day)
     run(CLI, "install")
     probe.check_local_run(old_run)
+    check_command(probe, "system", "安装或修复 Pug", result="failure")
     reboot = RebootProbe(probe, day)
     run(CLI, "install")
     reboot.check()
@@ -244,6 +253,7 @@ def run_fixture(binary):
     check_portable()
     archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
     check_archive(probe, archive)
+    assert logs.marker.encode("ascii") not in archive
     old_output = probe.output
     old_lookup = probe.lookup
     purge()
@@ -265,7 +275,10 @@ def run_fixture(binary):
         run(installer, "install")
         if installer == binary:
             probe.request("session", expected=401)
+            probe.request("logs", expected=401)
             probe.sign_in()
+            logs.check_fresh()
+            logs = LogProbe(probe, RUN_DB)
             probe.request(old_lookup, expected=404)
             new_run = probe.execute()
             # The new run can reuse the numeric ID, but has a different request ID.
@@ -283,6 +296,7 @@ def run_fixture(binary):
         run("systemctl", "is-active", "--quiet", SERVICE)
         run("systemctl", "is-enabled", "--quiet", SERVICE)
     check_isolation()
+    logs.check_retained()
     worker = WorkerProbe(probe)
     # Retain the restored task but remove its authorization on this host.
     config_path.write_bytes(defaults)
@@ -297,11 +311,14 @@ def run_fixture(binary):
     worker.finish_offline()
     run(CLI, "start")
     worker.check_result()
+    check_worker_log(probe)
     probe.check_local_run(new_run)
     run(CLI, "uninstall")
     run(binary, "install")
     probe.request("session", expected=401)
+    probe.request("logs", expected=401)
     probe.sign_in()
+    logs.check_fresh()
     probe.request(probe.lookup, expected=404)
     task = probe.request(probe.task)
     assert not any(plan["enabled"] for plan in task["plans"])
