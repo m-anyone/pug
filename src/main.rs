@@ -1,5 +1,6 @@
 mod audit;
 mod auth;
+mod backup;
 mod cli;
 mod config;
 mod http;

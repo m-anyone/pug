@@ -13,7 +13,7 @@ use clap::{CommandFactory, Parser};
 
 use crate::{auth::Accounts, config::Config, http, update};
 
-pub(crate) use install::private_dir;
+pub(crate) use install::{check_root, private_dir};
 pub(crate) use manage::systemctl;
 pub(crate) const PROGRAM: &str = "/usr/local/lib/pug";
 pub(crate) const BIN: &str = "/usr/local/lib/pug/pug";
@@ -62,6 +62,7 @@ pub async fn run() -> Result<()> {
         | Command::Start
         | Command::Restart
         | Command::Stop
+        | Command::Backup { .. }
         | Command::Username
         | Command::ResetUsername
         | Command::ResetPassword
@@ -84,6 +85,10 @@ async fn execute(command: &Command) -> Result<Option<String>> {
         } => install::install(*host, *port, base_path.clone()).await?,
         Command::Logs { lines, follow } => manage::logs(*lines, *follow)?,
         Command::Status => manage::status()?,
+        Command::Backup { destination } => {
+            let archive = crate::backup::command(destination).await?;
+            println!("{}", archive.display());
+        }
         Command::Uninstall { purge } => {
             install::check_root(Path::new(ROOT))?;
             install::uninstall(*purge).await?;

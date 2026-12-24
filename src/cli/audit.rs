@@ -26,6 +26,7 @@ fn event(command: &Command, result: &Result<Option<String>>) -> Option<Event> {
         Command::Uninstall { purge: false } => (System, "卸载 Pug"),
         Command::Start => (System, "启动 Pug 服务"),
         Command::Stop => (System, "停止 Pug 服务"),
+        Command::Backup { .. } => (System, "备份 Pug"),
         Command::Restart => (System, "重启 Pug 服务"),
         Command::Update { .. } | Command::Rollback if matches!(result, Ok(None)) => return None,
         Command::Update { .. } => (System, "更新 Pug"),

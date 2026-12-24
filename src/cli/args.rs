@@ -47,6 +47,12 @@ pub enum Command {
     Start,
     /// Stop the service
     Stop,
+    /// Back up Pug online to an existing directory or a new .tar.gz file
+    Backup {
+        /// Output directory (default: current directory) or archive filename
+        #[arg(default_value = ".")]
+        destination: std::path::PathBuf,
+    },
     /// Validate configuration and restart the service
     Restart,
     /// Show service status
@@ -103,6 +109,17 @@ mod tests {
         assert!(Cli::try_parse_from(["pug", "install", "--base-path", "/ops/pug/"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "install", "--base-path", "/../"]).is_err());
         assert!(Cli::try_parse_from(["pug", "logs", "-f", "-n", "10"]).is_ok());
+        for args in [
+            vec!["pug", "backup"],
+            vec!["pug", "backup", "/mnt/backups"],
+            vec!["pug", "backup", "/mnt/my backups/pug.tar.gz"],
+        ] {
+            assert!(matches!(
+                Cli::try_parse_from(args).unwrap().command,
+                Command::Backup { .. }
+            ));
+        }
+        assert!(Cli::try_parse_from(["pug", "backup", "one", "two"]).is_err());
         assert!(Cli::try_parse_from(["pug", "config", "check"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "update"]).is_ok());
         assert!(matches!(
