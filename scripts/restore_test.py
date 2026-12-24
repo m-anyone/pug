@@ -12,6 +12,7 @@ import time
 from restore_logs import LogProbe, check_command, check_worker_log
 from restore_reboot import LEGACY, REBOOT, TIMER, UNITS, WANTS, RebootProbe, seed_legacy
 from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
+from restore_traffic import TrafficProbe
 
 ROOT = Path("/opt/pug")
 CLI = Path("/usr/local/bin/pug")
@@ -196,6 +197,7 @@ def run_fixture(binary):
         port = listener.getsockname()[1]
     fail_service_install(binary, "--port", str(port))
     assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
+    traffic = TrafficProbe(RUN_DB)
     credentials = run(binary, "install", "--port", str(port), "--base-path", "/restore/")
     day = (time.localtime().tm_wday + 3) % 7 + 1
     probe = TaskProbe(port, credentials, day)
@@ -203,6 +205,7 @@ def run_fixture(binary):
     # Change only the host-local interval. Keep reconnection disabled throughout
     # the restore drill so the VM retains its current network connections.
     profiles = check_network(probe)
+    traffic.check(probe)
     for name in profiles:
         probe.request("network/wifi", {"name": name, "action": "reconnect",
                       "enabled": False, "minutes": 15}, expected=204)
@@ -221,11 +224,13 @@ def run_fixture(binary):
     root.save()
     root.execute()
     assert check_network(probe, profiles) == profiles
+    traffic.check(probe)
     run(CLI, "install")
     probe.check_local_run(old_run)
     logs.check_retained()
     check_command(probe, "system", "安装或修复 Pug", count=2)
     assert check_network(probe, profiles) == profiles
+    traffic.check(probe)
     check_isolation()
     username = run(CLI, "username")
     run(CLI, "stop")
@@ -271,6 +276,7 @@ def run_fixture(binary):
         attempt = subprocess.run([binary, "install"], capture_output=True)
         assert attempt.returncode and b"Cannot listen" in attempt.stderr
         assert not any(os.path.lexists(p) for p in HOST_FILES)
+    traffic = TrafficProbe(RUN_DB)
     for installer in [binary, CLI]:
         run(installer, "install")
         if installer == binary:
@@ -289,6 +295,7 @@ def run_fixture(binary):
         else:
             probe.check_local_run(new_run)
         assert check_network(probe) == profiles
+        traffic.check(probe)
         assert CLI.readlink() == PROGRAM / "pug"
         assert run(CLI, "username") == username
         assert config_path.read_bytes() == config
