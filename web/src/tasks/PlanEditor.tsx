@@ -2,10 +2,8 @@ import { Button, Group, Text } from '@mantine/core';
 import { CalendarClock, Clock3, Plus } from 'lucide-react';
 import { Failure } from '../shared/Feedback';
 import { localTime } from '../shared/format';
-import { HostTime } from './HostTime';
 import { limit, newRule, type Rule } from './plans';
 import { RuleRow } from './RuleRow';
-import type { Snapshot } from './types';
 import type { usePreview } from './usePreview';
 import styles from './plans.module.css';
 
@@ -18,7 +16,8 @@ function dueDate(time: number, timezone: string) {
   }
 }
 
-function Upcoming({ preview, timezone }: { preview: ReturnType<typeof usePreview>; timezone: string }) {
+function Upcoming({ preview }: { preview: ReturnType<typeof usePreview> }) {
+  const { timezone } = preview;
   if (preview.problem) return <Text role="alert" size="sm" c="red">{preview.problem}</Text>;
   if (preview.loading) return <Text role="status" size="sm" c="var(--muted)">正在核对计划...</Text>;
   if (preview.error) return <Failure error={preview.error} retry={preview.retry} />;
@@ -36,12 +35,10 @@ function Upcoming({ preview, timezone }: { preview: ReturnType<typeof usePreview
   );
 }
 
-export function PlanEditor({ rules, edit, preview, snapshot, updatedAt }: {
+export function PlanEditor({ rules, edit, preview }: {
   rules: Rule[];
   edit: (rules: Rule[]) => void;
   preview: ReturnType<typeof usePreview>;
-  snapshot: Snapshot;
-  updatedAt: number;
 }) {
   return (
     <>
@@ -63,15 +60,8 @@ export function PlanEditor({ rules, edit, preview, snapshot, updatedAt }: {
       {rules.length >= limit && <Text size="sm" c="var(--muted)">已达到 {limit} 条计划的上限</Text>}
       {!!rules.length && (
         <div className={styles.forecast}>
-          <Group gap="xs" justify="space-between">
-            <h3><Clock3 size={16} />接下来 3 次运行</h3>
-            <span className={styles.hint}>{preview.timezone}</span>
-          </Group>
-          <div aria-live="polite"><Upcoming preview={preview} timezone={preview.timezone} /></div>
-          <div className={styles.host}>
-            <span className={styles.hint}>主机时间</span>
-            <HostTime time={snapshot.time} updatedAt={updatedAt} timezone={preview.timezone} />
-          </div>
+          <h3><Clock3 size={16} />接下来 3 次运行</h3>
+          <div aria-live="polite"><Upcoming preview={preview} /></div>
         </div>
       )}
     </>

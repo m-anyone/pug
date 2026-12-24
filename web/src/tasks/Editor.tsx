@@ -17,11 +17,14 @@ function Conflict({ latest, draft, timezone, refresh }: {
   refresh: (keep: boolean) => void;
 }) {
   const removed = draft.base && !latest;
+  const zoneChanged = draft.timezone !== timezone;
   return (
-    <Alert color="orange" icon={<AlertTriangle size={17} />} title={removed ? '任务已删除' : '任务或主机时区已更新'}>
+    <Alert color="orange" icon={<AlertTriangle size={17} />}
+      title={removed ? '任务已删除' : zoneChanged ? '主机时区已更新' : '任务已更新'}>
       <Text size="sm">
-        {removed ? '当前草稿可另存为新任务.' : !draft.base ? `请按新时区 ${timezone} 核对计划.`
-          : `主机时区 ${timezone}. 保留草稿后保存, 将以草稿内容替换最新设置.`}
+        {removed && '当前草稿可另存为新任务.'}
+        {!removed && zoneChanged && `请按新时区 ${timezone} 核对计划. `}
+        {latest && '保留草稿后保存, 将以草稿内容替换最新设置.'}
       </Text>
       <Group mt="sm" gap="xs">
         {latest && <Button size="xs" variant="default" onClick={() => refresh(false)}>加载最新值</Button>}
@@ -33,10 +36,9 @@ function Conflict({ latest, draft, timezone, refresh }: {
   );
 }
 
-export function Editor({ draft, snapshot, updatedAt, setDraft, refresh, cancel, save, run, loading }: {
+export function Editor({ draft, snapshot, setDraft, refresh, cancel, save, run, loading }: {
   draft: Draft;
   snapshot: Snapshot;
-  updatedAt: number;
   setDraft: (draft: Draft) => void;
   refresh: (keep: boolean) => void;
   cancel: () => void;
@@ -82,8 +84,7 @@ export function Editor({ draft, snapshot, updatedAt, setDraft, refresh, cancel, 
           </div>
         </section>
         <section className={`${shared.panel} ${styles.plans}`}>
-          <PlanEditor rules={fields.plans} edit={plans => update({ ...fields, plans })} snapshot={snapshot}
-            preview={preview} updatedAt={updatedAt} />
+          <PlanEditor rules={fields.plans} edit={plans => update({ ...fields, plans })} preview={preview} />
         </section>
       </fieldset>
     </>

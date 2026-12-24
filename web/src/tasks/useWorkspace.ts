@@ -26,13 +26,11 @@ export function useWorkspace(snapshot: Snapshot) {
     return () => window.removeEventListener('beforeunload', protect);
   }, [dirty]);
 
-  // Cancel any pre-mutation poll first. Preserve the clock sample while
-  // displaying the new revision immediately, then obtain a new snapshot.
+  // Cancel any pre-mutation poll before publishing the new revision.
   function publish(update: (items: Summary[]) => Summary[]) {
     const key = ['tasks'];
     void client.cancelQueries({ queryKey: key });
-    client.setQueryData<Snapshot>(key, current => current && { ...current, tasks: update(current.tasks) },
-      { updatedAt: client.getQueryState(key)?.dataUpdatedAt });
+    client.setQueryData<Snapshot>(key, current => current && { ...current, tasks: update(current.tasks) });
     void client.invalidateQueries({ queryKey: key });
   }
 

@@ -37,7 +37,7 @@ function Details({ command }: { command: Command }) {
       )}
       {command.kind === 'save' && (active.length ? (
         <>
-          <Text size="sm">以下计划按主机时间生效 ({command.draft.timezone})</Text>
+          <Text size="sm">以下计划按主机时间执行</Text>
           <Stack gap={4} mah={240} style={{ overflowY: 'auto' }}>
             {active.map((plan, i) => <Text size="sm" key={i}>{describe(plan)}</Text>)}
           </Stack>

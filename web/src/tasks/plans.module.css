@@ -1,4 +1,4 @@
-.rule, .forecast, .host, .empty {
+.rule, .forecast, .empty {
   border-top: 1px solid var(--line);
   padding-top: 18px;
 }
@@ -69,15 +69,6 @@
 .next time + time { border-left: 1px solid var(--line); }
 .next strong { font-size: 23px; letter-spacing: -.04em; font-weight: 650; color: var(--ink); }
 .next time:first-child strong { color: var(--brand); }
-
-.host {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 13px;
-}
 
 @container (max-width: 22rem) {
   .empty { padding-block: 14px 0; }

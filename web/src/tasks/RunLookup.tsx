@@ -34,7 +34,7 @@ export function RunLookup({ command, timezone, dismiss, initial }: {
               <RunStatus run={run} />
               {run.exitCode != null && <Text size="sm">退出码 {run.exitCode}</Text>}
             </Group>
-            <Text size="sm">开始时间 {localTime(run.startedAt, timezone)} ({timezone})</Text>
+            <Text size="sm">开始时间 {localTime(run.startedAt, timezone)}</Text>
             {reboot && <Text size="sm">{run.status === 'success'
               ? '系统已受理重启请求. 请在"日志"页的"开关机记录"中核对.'
               : run.output || '请在最近运行中查看本次重启的详细结果.'}</Text>}

@@ -12,7 +12,7 @@ import { useWorkspace } from './useWorkspace';
 import type { Snapshot } from './types';
 import styles from './tasks.module.css';
 
-function Workspace({ snapshot, updatedAt }: { snapshot: Snapshot; updatedAt: number }) {
+function Workspace({ snapshot }: { snapshot: Snapshot }) {
   const { command, ask, done, draft, setDraft, go, leaving, setLeaving, load, select, refresh, save, run, remove }
     = useWorkspace(snapshot);
   const taskId = draft?.base?.id;
@@ -44,11 +44,11 @@ function Workspace({ snapshot, updatedAt }: { snapshot: Snapshot; updatedAt: num
       <Stack gap="lg">
         {load.error && <Failure error={load.error} />}
         {draft ? (
-          <Editor draft={draft} setDraft={setDraft} snapshot={snapshot} updatedAt={updatedAt}
+          <Editor draft={draft} setDraft={setDraft} snapshot={snapshot}
             save={save} run={run} refresh={refresh} loading={load.isPending}
             cancel={() => go(draft.base ? 'restore' : 'list')} />
         ) : (
-          <TaskList snapshot={snapshot} updatedAt={updatedAt} edit={select} run={run}
+          <TaskList snapshot={snapshot} edit={select} run={run}
             remove={remove} loading={load.isPending ? load.variables : undefined} />
         )}
         {(!draft || taskId) && <History key={sequence} timezone={snapshot.timezone} taskId={taskId} />}
@@ -76,7 +76,7 @@ export default function Tasks() {
     <Box maw={1060} className={styles.page}>
       {index.isPending && <Pending />}
       {index.error && <Failure error={index.error} retry={index.refetch} />}
-      {index.data && <Workspace snapshot={index.data} updatedAt={index.dataUpdatedAt} />}
+      {index.data && <Workspace snapshot={index.data} />}
     </Box>
   );
 }

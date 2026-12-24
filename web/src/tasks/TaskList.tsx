@@ -2,28 +2,23 @@ import { ActionIcon, Group, Tooltip } from '@mantine/core';
 import { List, Pencil, Trash2 } from 'lucide-react';
 import { localTime } from '../shared/format';
 import shared from '../shared/shared.module.css';
-import { HostTime } from './HostTime';
 import { describe } from './plans';
 import { RunButton } from './RunButton';
 import { RunStatus } from './RunStatus';
 import type { Snapshot, Summary } from './types';
 import styles from './table.module.css';
 
-export function TaskList({ snapshot, updatedAt, edit, run, remove, loading }: {
+export function TaskList({ snapshot, edit, run, remove, loading }: {
   snapshot: Snapshot;
-  updatedAt: number;
   edit: (task: Summary) => void;
   run: (task: Summary) => void;
   remove: (task: Summary) => void;
   loading?: number;
 }) {
-  const { tasks, timezone, time } = snapshot;
+  const { tasks, timezone } = snapshot;
   return (
     <section className={`${shared.panel} ${styles.panel}`}>
-      <Group justify="space-between" gap="xs">
-        <h2><List size={18} />任务列表</h2>
-        <div className={styles.muted}>主机时间 <HostTime time={time} updatedAt={updatedAt} timezone={timezone} /> · {timezone}</div>
-      </Group>
+      <h2><List size={18} />任务列表</h2>
       {!tasks.length ? <p className={styles.empty}>暂无定时任务</p> : (
         <div className={styles.scroll}>
           <table aria-label="任务列表">

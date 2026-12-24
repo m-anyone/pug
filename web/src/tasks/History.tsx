@@ -38,10 +38,7 @@ export function History({ timezone, taskId }: { timezone: string; taskId?: numbe
   return (
     <section className={`${shared.panel} ${styles.panel}`}>
       <Group justify="space-between" gap="xs">
-        <Group gap="xs">
-          <h2><HistoryIcon size={18} />最近运行</h2>
-          <span className={styles.muted}>{timezone}</span>
-        </Group>
+        <h2><HistoryIcon size={18} />最近运行</h2>
         <Button variant="default" size="xs" leftSection={<RefreshCw size={14} />}
           loading={history.isFetching} onClick={() => history.refetch()}>刷新</Button>
       </Group>
