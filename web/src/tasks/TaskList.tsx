@@ -5,7 +5,7 @@ import shared from '../shared/shared.module.css';
 import { describe } from './plans';
 import { RunButton } from './RunButton';
 import { RunStatus } from './RunStatus';
-import type { Snapshot, Summary } from './types';
+import { presetNames, type Snapshot, type Summary } from './types';
 import styles from './table.module.css';
 
 export function TaskList({ snapshot, edit, run, remove, loading }: {
@@ -32,7 +32,7 @@ export function TaskList({ snapshot, edit, run, remove, loading }: {
                   <td data-label="任务名称">
                     <div>
                       <button className={styles.name} disabled={!!loading} onClick={() => edit(task)}>{task.name}</button>
-                      <div className={styles.muted}>{task.action ? '预设 · 重启主机' : `${task.user} · ${task.interpreter}`}</div>
+                      <div className={styles.muted}>{task.action ? `预设 · ${presetNames[task.action]}` : `${task.user} · ${task.interpreter}`}</div>
                     </div>
                   </td>
                   <td data-label="运行计划">

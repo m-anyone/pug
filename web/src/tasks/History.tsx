@@ -7,7 +7,7 @@ import { Failure, Pending } from '../shared/Feedback';
 import { localTime } from '../shared/format';
 import shared from '../shared/shared.module.css';
 import { RunStatus } from './RunStatus';
-import type { Run } from './types';
+import { presetNames, type Run } from './types';
 import styles from './table.module.css';
 
 function Output({ run }: { run: Run }) {
@@ -18,10 +18,12 @@ function Output({ run }: { run: Run }) {
   });
   if (output.isPending) return <Loader size="sm" aria-label="读取输出" />;
   if (output.error) return <Failure error={output.error} retry={output.refetch} />;
-  const { user, exitCode, output: text } = output.data;
+  const { action, user, exitCode, output: text } = output.data;
+  // Reboots were the only runs without a user before preset actions were recorded.
+  const preset = action ?? (user ? null : 'reboot');
   return (
     <div className={styles.output}>
-      <div className={styles.muted}>{user ? `${user} · 退出码 ${exitCode ?? '-'}` : '预设 · 重启主机'}</div>
+      <div className={styles.muted}>{preset ? `预设 · ${presetNames[preset]}` : `${user} · 退出码 ${exitCode ?? '-'}`}</div>
       <pre>{text || '暂无输出'}</pre>
     </div>
   );

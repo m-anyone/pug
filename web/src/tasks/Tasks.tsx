@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Box, Button, Group, Menu, Stack } from '@mantine/core';
-import { ChevronDown, List, Plus, Power, SquareTerminal } from 'lucide-react';
+import { Archive, ChevronDown, List, Plus, Power, SquareTerminal } from 'lucide-react';
 import { request } from '../api/client';
 import { Failure, Pending } from '../shared/Feedback';
 import shared from '../shared/shared.module.css';
@@ -9,7 +9,7 @@ import { Editor } from './Editor';
 import { History } from './History';
 import { TaskList } from './TaskList';
 import { useWorkspace } from './useWorkspace';
-import type { Snapshot } from './types';
+import { presetNames, type Snapshot } from './types';
 import styles from './tasks.module.css';
 
 function Workspace({ snapshot }: { snapshot: Snapshot }) {
@@ -34,7 +34,8 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
                   disabled={load.isPending}>新建任务</Button>
               </Menu.Target>
               <Menu.Dropdown>
-                <Menu.Item leftSection={<Power size={16} />} onClick={() => go('reboot')}>重启主机</Menu.Item>
+                <Menu.Item leftSection={<Archive size={16} />} onClick={() => go('backup')}>{presetNames.backup}</Menu.Item>
+                <Menu.Item leftSection={<Power size={16} />} onClick={() => go('reboot')}>{presetNames.reboot}</Menu.Item>
                 <Menu.Item leftSection={<SquareTerminal size={16} />} onClick={() => go('new')}>自定义脚本</Menu.Item>
               </Menu.Dropdown>
             </Menu>

@@ -1,12 +1,13 @@
 import { Alert, Button, Group, Text, TextInput } from '@mantine/core';
-import { AlertTriangle, Check, Power, SquareTerminal } from 'lucide-react';
+import { AlertTriangle, Archive, Check, Power, SquareTerminal } from 'lucide-react';
 import { RebootWarning } from '../reboot/RebootNow';
 import shared from '../shared/shared.module.css';
+import { Backup } from './backup/Backup';
 import { changed, problem, stale, type Draft, type Fields } from './form';
 import { PlanEditor } from './PlanEditor';
 import { RunButton } from './RunButton';
 import { Script } from './Script';
-import type { Snapshot, Summary } from './types';
+import { presetNames, type Snapshot, type Summary } from './types';
 import { usePreview } from './usePreview';
 import styles from './editor.module.css';
 
@@ -47,6 +48,7 @@ export function Editor({ draft, snapshot, setDraft, refresh, cancel, save, run, 
   loading: boolean;
 }) {
   const { fields, base } = draft;
+  const Icon = fields.action === 'backup' ? Archive : fields.action === 'reboot' ? Power : SquareTerminal;
   const latest = snapshot.tasks.find(t => t.id === base?.id);
   const preview = usePreview(draft, latest, snapshot.timezone);
   const dirty = changed(draft);
@@ -62,14 +64,19 @@ export function Editor({ draft, snapshot, setDraft, refresh, cancel, save, run, 
         <section className={`${shared.panel} ${styles.script}`}>
           <div className={styles.body}>
             <Group justify="space-between" gap="xs">
-              <h2>{fields.action ? <><Power size={18} />重启主机</> : <><SquareTerminal size={18} />任务脚本</>}</h2>
+              <h2><Icon size={18} />{fields.action ? presetNames[fields.action] : '任务脚本'}</h2>
               <span role="status" className={styles.status} data-saved={!!base && !dirty}>
                 {dirty ? '待保存' : base ? <><Check size={15} />已保存</> : '新建任务'}
               </span>
             </Group>
-            <TextInput autoComplete="off" label="任务名称" placeholder={fields.action ? '例如 周末重启' : '例如 网站配置备份'}
+            <TextInput autoComplete="off" label="任务名称"
+              placeholder={fields.action === 'backup' ? '例如 每日备份' : fields.action ? '例如 周末重启' : '例如 网站配置备份'}
               value={fields.name} onChange={event => update({ ...fields, name: event.currentTarget.value })} />
-            {fields.action ? <RebootWarning />
+            {fields.action === 'backup' ? (
+              <Backup directory={fields.directory} filename={fields.filename}
+                change={values => update({ ...fields, ...values })} />
+            )
+              : fields.action === 'reboot' ? <RebootWarning />
               : <Script fields={fields} users={snapshot.users} patch={values => update({ ...fields, ...values })} />}
             {invalid && (base || dirty) && (
               <Text size="sm" role="alert" c="red">{invalid}</Text>

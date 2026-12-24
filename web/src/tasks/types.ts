@@ -12,13 +12,15 @@ export type Script = {
   user: string;
   timeout: number;
 };
-export type Preset = { action: 'reboot' };
+export const presetNames = { reboot: '重启主机', backup: '备份 Pug' };
+export type Preset = { action: 'reboot' } | { action: 'backup'; directory: string; filename?: string };
 type Settings = { name: string; plans: Plan[] };
 export type Definition = Settings & (Script | Preset);
 
 export type Run = {
   id: number;
   taskId: number;
+  action?: Preset['action'];
   name: string;
   user: string;
   trigger: 'manual' | 'scheduled';

@@ -38,14 +38,17 @@ export function RunLookup({ command, timezone, dismiss, initial }: {
             {reboot && <Text size="sm">{run.status === 'success'
               ? '系统已受理重启请求. 请在"日志"页的"开关机记录"中核对.'
               : run.output || '请在最近运行中查看本次重启的详细结果.'}</Text>}
+            {command.task.action === 'backup' && <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+              {run.output || '请在最近运行中查看本次备份的详细结果.'}
+            </Text>}
           </Stack>
         ) : lookup.isPending ? (
           <Text size="sm" role="status">正在查询本次运行记录...</Text>
         ) : lookup.error ? <Failure error={lookup.error} /> : (
           <Alert color="orange" role="alert">
             {reboot ? '暂时无法确认重启结果. 请检查主机连接并查询本次运行记录.' : run === null
-              ? '暂未查到本次运行记录. 脚本可能已执行, 请稍后再查, 或核对执行结果后再决定是否重新运行.'
-              : '暂时无法确认脚本是否已启动. 请查询本次运行记录.'}
+              ? '暂未查到本次运行记录. 任务可能已执行, 请稍后再查, 或核对执行结果后再决定是否重新运行.'
+              : '暂时无法确认任务是否已启动. 请查询本次运行记录.'}
           </Alert>
         )}
         <Group justify="end" gap="xs">

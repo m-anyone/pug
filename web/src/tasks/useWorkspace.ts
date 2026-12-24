@@ -5,9 +5,9 @@ import { useSidebarNavigation } from '../app/navigation';
 import { readTask, requestId, summary, type Command, type execute } from './api';
 import { changed, edit, type Draft } from './form';
 import { clearTaskHistory } from './historyCache';
-import type { Snapshot, Summary, Task } from './types';
+import type { Preset, Snapshot, Summary, Task } from './types';
 
-type Destination = 'new' | 'reboot' | 'list' | 'restore' | { to: string };
+type Destination = 'new' | Preset['action'] | 'list' | 'restore' | { to: string };
 
 export function useWorkspace(snapshot: Snapshot) {
   const client = useQueryClient();
@@ -71,7 +71,7 @@ export function useWorkspace(snapshot: Snapshot) {
     }
     load.reset();
     if (where === 'restore' && draft) setDraft({ ...draft, fields: draft.initial });
-    else if (where === 'reboot') setDraft(edit(snapshot, 'reboot'));
+    else if (where === 'reboot' || where === 'backup') setDraft(edit(snapshot, where));
     else setDraft(where === 'new' ? edit(snapshot) : null);
     window.scrollTo(0, 0);
   }
