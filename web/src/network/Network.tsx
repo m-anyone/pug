@@ -31,8 +31,9 @@ export default function Network() {
         {info.isPending && <Pending />}
         {info.error && <Failure error={info.error} retry={info.refetch} />}
         {info.data && <Interfaces data={info.data} />}
-        {wifi.length > 0 && <Wifi names={wifi} offline={info.isError || info.isPaused} />}
-        {info.data && <History names={wifi} />}
+        {info.data && (wifi.length > 0
+          ? <Wifi names={wifi} offline={info.isError || info.isPaused} />
+          : <History names={wifi} />)}
       </div>
     </>
   );

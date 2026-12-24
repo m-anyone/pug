@@ -7,6 +7,7 @@ import { Failure, Pending } from '../shared/Feedback';
 import { apply } from './api';
 import { dropLink, simulationPassword } from './form';
 import { describe } from './format';
+import { History } from './History';
 import { Networks, type ListView } from './Networks';
 import { ReconnectSettings } from './ReconnectSettings';
 import { WifiDialog } from './WifiDialog';
@@ -122,14 +123,17 @@ function Controls({ device, names, choose, offline }: {
           )}
         </div>
       )}
-      {!unavailable && <>
+      {!unavailable && (
         <ReconnectSettings value={device.reconnect} disabled={locked} saving={pending === 'reconnect'}
           submit={submit} />
-        <div className={wifi.networks}>
+      )}
+      <div className={wifi.networks}>
+        {!unavailable && (
           <Networks key={String(enabled)} device={device} disabled={locked} pending={!!pending}
             view={dialog ? null : list} open={openList} error={error} ask={ask} submit={submit} />
-        </div>
-      </>}
+        )}
+        <History names={names} />
+      </div>
       {dialog && <WifiDialog device={device} target={dialog} submit={submit} close={() => ask(null)}
         pending={!!pending} disabled={locked} error={error} />}
     </>
@@ -152,11 +156,11 @@ export function Wifi({ names, offline }: { names: string[]; offline: boolean }) 
       {query.isPending && <Pending />}
       {query.error && <Failure error={query.error} retry={query.refetch} />}
       {!device && query.isSuccess && <p className={wifi.muted}>正在等待无线网卡就绪...</p>}
-      {device && (
+      {device ? (
         // Remount the dialog and scan results when switching between real and simulated radios.
         <Controls key={[device.name, device.backend, import.meta.env.DEV && !!device.simulated].join(':')} device={device}
           names={devices.map(d => d.name)} choose={choose} offline={offline || query.isError || query.isPaused} />
-      )}
+      ) : <History names={names} />}
     </section>
   );
 }

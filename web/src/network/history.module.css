@@ -1,4 +1,5 @@
-.scroll { margin-top: 18px; max-height: 421px; overflow: auto; }
+.body { container-type: inline-size; overflow-wrap: anywhere; }
+.scroll { margin-top: 18px; max-height: min(421px, 55dvh); overflow: auto; }
 .scroll table { width: 100%; text-align: left; border-spacing: 0; line-height: 22px; }
 .scroll :is(th, td) { padding: 12px 10px; }
 .scroll th {
@@ -20,7 +21,7 @@
 .scroll [data-event="failed"] { color: #b03930; }
 
 @container (max-width: 36rem) {
-  .scroll { max-height: 495px; }
+  .scroll { max-height: min(495px, 50dvh); }
   .scroll table { line-height: 20px; }
   .scroll thead { display: none; }
   .scroll table, .scroll tbody { display: block; font-size: 13px; }

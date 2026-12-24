@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { apply, readHistory, scan } from '../src/network/api.ts';
+import { apply, historyQuery, readHistory, scan } from '../src/network/api.ts';
 import {
   changedConnection, dropLink, enableAutoConnect, newConnection, preview, simulationPassword, validate, validMinutes,
 } from '../src/network/form.ts';
@@ -145,6 +145,20 @@ test('scan and submit only to the selected adapter, preserving spaces and keepin
     ['/api/network/wifi', 'POST', '1', { name: 'wlan1', ...connection }],
     ['/api/network/wifi', 'POST', '1', { name: 'wlan1', action: 'reconnect', enabled: true, minutes: 5 }],
   ]);
+});
+
+test('Wi-Fi history refreshes in the dialog and stays discoverable after adapter removal', () => {
+  const closed = historyQuery(false, ['wlan0'], 1, '');
+  assert.equal(closed.enabled, false);
+  assert.equal(closed.refetchInterval, false);
+  const open = historyQuery(true, ['wlan0'], 2, 'wlan0');
+  assert.equal(open.enabled, true);
+  assert.equal(open.refetchInterval, 8000);
+  assert.deepEqual(open.queryKey, ['network', 'history', 'wlan0', 2]);
+  const removed = historyQuery(false, [], 1, '');
+  assert.equal(removed.enabled, true);
+  assert.equal(removed.refetchInterval, false);
+  assert.equal(removed.refetchOnWindowFocus, false);
 });
 
 test('connection history encodes adapter names and supports the complete unfiltered first page', async t => {
