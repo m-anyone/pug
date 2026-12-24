@@ -163,17 +163,14 @@ async fn restore_backup_plans_survive_a_missing_destination() -> anyhow::Result<
             None,
         )
         .await?;
-    // Earlier versions omitted the filename. Preserve that wire format and
-    // verify the default name still resolves from the task key after restore.
+    // A manual backup with automatic naming keeps its task key across hosts.
     let mut automatic = backup(&root);
     automatic.plans.clear();
-    let legacy = tasks.save(&token, None, automatic, &zone, None).await?;
-    let legacy_key: String = sqlx::query_scalar(
-        "SELECT task_key FROM task WHERE id=? AND json_type(definition,'$.filename') IS NULL",
-    )
-    .bind(legacy.id)
-    .fetch_one(db.pool())
-    .await?;
+    let auto_saved = tasks.save(&token, None, automatic, &zone, None).await?;
+    let auto_key: String = sqlx::query_scalar("SELECT task_key FROM task WHERE id=?")
+        .bind(auto_saved.id)
+        .fetch_one(db.pool())
+        .await?;
     let deleted = tasks.save(&token, None, backup(&root), &zone, None).await?;
     tasks.delete(&token, deleted.id, &deleted.revision).await?;
     db.close().await;
@@ -217,8 +214,8 @@ async fn restore_backup_plans_survive_a_missing_destination() -> anyhow::Result<
     assert_eq!(failed.status, "failed");
     assert!(failed.output.unwrap().contains("备份失败"));
     let token = db.login(&name, password).await?.unwrap();
-    let automatic = tasks.get(legacy.id).await?;
-    assert_eq!(automatic.task, legacy.task);
+    let automatic = tasks.get(auto_saved.id).await?;
+    assert_eq!(automatic.task, auto_saved.task);
     let (manual, launch) = tasks
         .claim(
             automatic.id,
@@ -231,9 +228,9 @@ async fn restore_backup_plans_survive_a_missing_destination() -> anyhow::Result<
     perform(
         &dest,
         manual.id,
-        &legacy.task,
+        &automatic.task,
         async |directory, task_key, filename| {
-            assert_eq!(task_key, legacy_key);
+            assert_eq!(task_key, auto_key);
             assert!(filename.is_empty());
             Ok(Path::new(directory).join(format!("pug-task-{task_key}.tar.gz")))
         },

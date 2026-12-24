@@ -19,11 +19,9 @@ function Output({ run }: { run: Run }) {
   if (output.isPending) return <Loader size="sm" aria-label="读取输出" />;
   if (output.error) return <Failure error={output.error} retry={output.refetch} />;
   const { action, user, exitCode, output: text } = output.data;
-  // Reboots were the only runs without a user before preset actions were recorded.
-  const preset = action ?? (user ? null : 'reboot');
   return (
     <div className={styles.output}>
-      <div className={styles.muted}>{preset ? `预设 · ${presetNames[preset]}` : `${user} · 退出码 ${exitCode ?? '-'}`}</div>
+      <div className={styles.muted}>{action ? `预设 · ${presetNames[action]}` : `${user} · 退出码 ${exitCode ?? '-'}`}</div>
       <pre>{text || '暂无输出'}</pre>
     </div>
   );

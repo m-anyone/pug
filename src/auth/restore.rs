@@ -44,6 +44,7 @@ mod tests {
         .await?;
         db.close().await;
         assert!(Accounts::restore(&file).await.is_err());
+        assert!(Accounts::open(&file, true).await.is_err());
         Ok(())
     }
 

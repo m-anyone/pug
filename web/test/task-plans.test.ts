@@ -31,8 +31,14 @@ test('weekly toggles keep Monday first and switching to custom preserves the exp
   assert.deepEqual(toggle([2, 6, 0], 0), [2, 6]);
   const custom = changeKind({ ...weekly, time: '09:37', days: [6, 0] }, 'cron');
   assert.equal(custom.cron, '37 9 * * 6,0');
-  const plan: Plan = { kind: 'week', enabled: true, cron: '0 2 * * 1-5' };
-  assert.deepEqual(encode(decode(plan)), { ...plan, kind: 'cron' });
+});
+
+test('restored weekly plans keep their controls and paused state after numeric formatting', () => {
+  const plan: Plan = { kind: 'week', enabled: false, cron: '00  02 * * 1,5' };
+  const rule = decode(plan);
+  assert.equal(rule.time, '02:00');
+  assert.deepEqual(rule.days, [1, 5]);
+  assert.deepEqual(encode(rule), { ...plan, cron: '0 2 * * 1,5' });
 });
 
 test('incomplete rules are rejected before preview even while paused', () => {

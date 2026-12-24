@@ -14,12 +14,12 @@ pub(crate) enum Action {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Definition {
     pub name: String,
-    // Script definitions keep their original wire and storage format.
+    // Presets carry an action. Scripts carry their own execution settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<Action>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub directory: String,
-    // Existing backups use their stable task key for the archive name.
+    // An empty filename selects the stable task key for automatic naming.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filename: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]

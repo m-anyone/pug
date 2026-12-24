@@ -31,17 +31,15 @@ export function encode(rule: Rule): Plan {
 export function decode(plan: Plan): Rule {
   const rule = { ...newRule(), ...plan };
   if (plan.kind === 'cron') return rule;
-  const fields = plan.cron.trim().split(/\s+/);
-  if (fields.length !== 5) return { ...rule, kind: 'cron' };
-  const [m, h, d, , weekdays] = fields;
+  // The scheduler validates each structured expression against its kind.
+  const [m, h, d, , weekdays] = plan.cron.trim().split(/\s+/);
   if (plan.kind === 'step') rule.interval = Number(m.slice(2));
   else {
     rule.time = pad(h === '*' ? 0 : Number(h)) + ':' + pad(Number(m));
     if (plan.kind === 'month') rule.day = Number(d);
     if (plan.kind === 'week') rule.days = weekdays.split(',').map(Number);
   }
-  // Preserve any valid format from a newer server that the controls cannot express.
-  return encode(rule).cron === plan.cron ? rule : { ...rule, kind: 'cron' };
+  return rule;
 }
 
 export function changeKind(rule: Rule, kind: Rule['kind']): Rule {

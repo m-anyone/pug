@@ -2,20 +2,16 @@ use crate::auth::Accounts;
 use anyhow::Result;
 
 #[tokio::test]
-async fn restore_upgrades_local_history_and_its_result_trigger_once() -> Result<()> {
+async fn restore_preserves_run_actions_and_audits_each_result_once() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let file = tmp.path().join("pug.db");
     let db = Accounts::open(&file, true).await?;
-    // Model the previous local schema, including a worker still running
-    // across a panel upgrade and a reboot waiting for its final status.
-    sqlx::raw_sql(
-        "DROP TRIGGER history.audit_task_result;
-         ALTER TABLE history.task_run DROP COLUMN action;
-         CREATE TRIGGER history.audit_task_result AFTER UPDATE OF status ON task_run
-         BEGIN SELECT RAISE(ABORT, 'legacy trigger'); END;
-         INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status)
-         VALUES(1,'a','script','pug-task','v1','manual',100,'running'),
-               (2,'b','host','','v2','manual',101,'running');",
+    // Presets share an empty execution user. Their recorded action identifies the result.
+    sqlx::query(
+        "INSERT INTO history.task_run(task_id,task_key,name,user,action,revision,trigger,started_at,status)
+         VALUES(1,'a','script','pug-task',NULL,'v1','manual',100,'running'),
+               (2,'b','host','','reboot','v2','manual',101,'running'),
+               (3,'c','archive','','backup','v3','manual',102,'running');",
     )
     .execute(db.pool())
     .await?;
@@ -26,7 +22,10 @@ async fn restore_upgrades_local_history_and_its_result_trigger_once() -> Result<
             sqlx::query_scalar("SELECT action FROM history.task_run ORDER BY id")
                 .fetch_all(db.pool())
                 .await?;
-        assert_eq!(actions, [None, Some("reboot".into())]);
+        assert_eq!(
+            actions,
+            [None, Some("reboot".into()), Some("backup".into())]
+        );
         sqlx::query("UPDATE history.task_run SET status='success' WHERE status='running'")
             .execute(db.pool())
             .await?;
@@ -35,7 +34,7 @@ async fn restore_upgrades_local_history_and_its_result_trigger_once() -> Result<
         )
         .fetch_all(db.pool())
         .await?;
-        assert_eq!(audit, ["执行脚本", "提交重启请求"]);
+        assert_eq!(audit, ["备份 Pug", "执行脚本", "提交重启请求"]);
         db.close().await;
     }
     Ok(())

@@ -69,10 +69,7 @@ impl Accounts {
             .await
             .with_context(|| format!("Cannot open {}", file.display()))?;
         if initialize {
-            // A rolled-back executable can see newer additive migrations. SQLx
-            // still checks the checksums of known migrations and rejects dirty ones.
-            let mut migrations = sqlx::migrate!("./migrations");
-            migrations.set_ignore_missing(true).run(&pool).await?;
+            sqlx::migrate!("./migrations").run(&pool).await?;
         }
         Ok(Self(pool))
     }
@@ -114,25 +111,20 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn rollback_accepts_newer_additive_migrations_but_checks_known_ones() -> Result<()> {
+    async fn restore_and_startup_reject_changed_schema_checksums() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("pug.db");
         let db = Accounts::open(&path, true).await?;
-        sqlx::query(
-            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
-             VALUES (1000, 'future', 1, X'00', 0)",
-        )
-        .execute(&db.0)
-        .await?;
-        db.close().await;
-        let db = Accounts::open(&path, true).await?;
+        db.initialize().await?;
         sqlx::query("UPDATE _sqlx_migrations SET checksum = X'01' WHERE version = 1")
             .execute(&db.0)
             .await?;
         db.close().await;
+        assert!(Accounts::restore(&path).await.is_err());
         assert!(Accounts::open(&path, true).await.is_err());
         Ok(())
     }
+
     #[tokio::test]
     async fn cli_reset_revokes_web_sessions_and_preserves_settings_on_reinstall() -> Result<()> {
         let tmp = tempfile::tempdir()?;
