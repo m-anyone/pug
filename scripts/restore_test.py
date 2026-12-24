@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from restore_backup import BackupProbe
+from restore_backup import BackupProbe, stopped_backup
 from restore_logs import LogProbe, RunLogProbe, check_command, check_worker_log
 from restore_reboot import RebootProbe
 from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
@@ -18,15 +18,16 @@ from restore_traffic import TrafficProbe
 
 ROOT = Path("/opt/pug")
 CLI = Path("/usr/local/bin/pug")
-PROGRAM = Path("/usr/local/lib/pug")
+PROGRAM = ROOT / "bin"
 UNITS = Path("/etc/systemd/system")
 SERVICE = "pug.service"
 WORKSPACE = ARTIFACT.parent
 PRIVATE = Path("/var/lib/private/pug-task")
-LOCAL = Path("/var/lib/pug")
+LOCAL = ROOT / "local"
 RUN_DB = LOCAL / "task-runs.db"
 SESSIONS = LOCAL / "sessions.db"
-HOST_FILES = [CLI, PROGRAM, Path("/var/cache/pug"), UNITS / SERVICE, LOCAL]
+LEGACY = [Path("/usr/local/lib/pug"), Path("/var/cache/pug"), Path("/var/lib/pug")]
+HOST_FILES = [CLI, PROGRAM, ROOT / "backup", ROOT / "cache", UNITS / SERVICE, LOCAL, *LEGACY]
 
 
 def run(*args, input=None):
@@ -66,16 +67,19 @@ def fail_service_install(binary, *options):
 
 
 def check_isolation():
-    for path in [LOCAL, RUN_DB, SESSIONS]:
+    assert CLI.readlink() == PROGRAM / "pug"
+    assert not any(os.path.lexists(p) for p in LEGACY)
+    for path in [LOCAL, ROOT / "backup", ROOT / "cache", RUN_DB, SESSIONS]:
         meta = path.lstat()
         assert meta.st_uid == 0 and meta.st_mode & 0o077 == 0, path
-    # Also exercise access checks under a real unprivileged identity.
+    # The CLI remains executable after extracting a private backup and installing.
     run("systemd-run", "--wait", "--pipe", "--collect", "--quiet", "--uid=nobody",
         "--", "/bin/sh", "-eu", input=b"""
         test "$(id -u)" != 0
+        /usr/local/bin/pug --version
         test ! -r /opt/pug/config.toml
         test ! -r /opt/pug/data/pug.db
-        for db in /var/lib/pug/task-runs.db /var/lib/pug/sessions.db; do
+        for db in /opt/pug/local/task-runs.db /opt/pug/local/sessions.db; do
             test ! -r "$db"
             test ! -r "$db-wal"
             test ! -r "$db-shm"
@@ -85,9 +89,8 @@ def check_isolation():
 
 
 def check_portable():
-    # After a successful stop, the database must stand on its own.
+    # Check only the portable data. An installed host also keeps its own files here.
     data = ROOT / "data"
-    assert {p.name for p in ROOT.iterdir()} == {"config.toml", "data"}
     assert data.is_dir() and not data.is_symlink()
     actual = {p.name for p in data.iterdir()}
     assert actual == {"pug.db"}, actual
@@ -159,19 +162,20 @@ def check_delete_recovery(probe, task, lookup):
     probe.check_deleted(task, lookup)
 
 
-def check_session_swap(binary, source, archive, day):
-    # Both independent installations still have their initial administrator
-    # revision. Keep the same URL and host databases across both volume changes.
+def check_session_restore(binary, source, archive, day):
+    # Restore account snapshots with equal revisions over the same local databases.
     credentials = run(binary, "install", "--port", str(source.port), "--base-path", "/restore/")
     local = TaskProbe(source.port, credentials, day)
     assert local.login != source.login
     assert local.request("session")["username"] == local.login["Username"]
+    task_id = local.request(local.task)["id"]
 
     run(CLI, "stop")
     check_portable()
+    snapshot = stopped_backup(CLI, task_id, local.definition)
     database = ROOT / "data/pug.db"
-    original = database.read_bytes()
-    database.write_bytes(run("tar", "-xOf", "-", "pug/data/pug.db", input=archive))
+    original = run("tar", "-xzOf", "-", "pug/data/pug.db", input=snapshot)
+    database.write_bytes(run("tar", "-xzOf", "-", "pug/data/pug.db", input=archive))
     run(CLI, "install")
     local.request("session", expected=401)
     source.sign_in()
@@ -284,15 +288,16 @@ def run_fixture(binary):
     reboot.check()
     probe.check_local_run(old_run)
     backup = BackupProbe(probe, CLI, SERVICE)
-    online = gzip.decompress(backup.archive)
-    check_archive(probe, online)
-    assert logs.marker.encode("ascii") not in online
+    task_id = probe.request(probe.task)["id"]
     check_command(probe, "system", "备份 Pug", count=3)
     run(CLI, "stop")
     check_portable()
-    archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
-    check_archive(probe, archive)
-    assert logs.marker.encode("ascii") not in archive
+    stopped = stopped_backup(CLI, task_id, probe.definition)
+    check_portable()
+    for snapshot in (backup.archive, stopped):
+        archive = gzip.decompress(snapshot)
+        check_archive(probe, archive)
+        assert logs.marker.encode("ascii") not in archive
     old_output = probe.output
     old_lookup = probe.lookup
     purge()
@@ -303,6 +308,7 @@ def run_fixture(binary):
     # Restore the live task's archive. Keep the stopped copy for the later
     # administrator and session checks across database replacements.
     run("tar", "-C", "/opt", "-xzpf", "-", input=backup.archive)
+    assert {p.name for p in ROOT.iterdir()} == {"config.toml", "data"}
     check_portable()
 
     # A failed restore must keep the saved configuration and data for retry.
@@ -375,7 +381,7 @@ def run_fixture(binary):
     backup.check_restored(disarmed=True)
     purge()
     ARTIFACT.unlink()
-    check_session_swap(binary, probe, archive, day)
+    check_session_restore(binary, probe, stopped, day)
     purge()
     print("Pug restore test passed")
 
