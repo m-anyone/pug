@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Group, Select, Switch } from '@mantine/core';
-import { Wifi as Icon, WifiOff } from 'lucide-react';
+import { FlaskConical, Wifi as Icon, WifiOff } from 'lucide-react';
 import { ApiError, request } from '../api/client';
 import { Failure, Pending } from '../shared/Feedback';
 import { apply } from './api';
+import { dropLink, simulationPassword } from './form';
 import { describe } from './format';
-import { Networks } from './Networks';
+import { Networks, type ListView } from './Networks';
 import { ReconnectSettings } from './ReconnectSettings';
 import { WifiDialog } from './WifiDialog';
 import type { Device, Dialog, Command } from './types';
@@ -22,6 +23,7 @@ function Controls({ device, names, choose, offline }: {
   offline: boolean;
 }) {
   const client = useQueryClient();
+  const [list, setList] = useState<ListView | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState<Command['action']>();
@@ -29,6 +31,13 @@ function Controls({ device, names, choose, offline }: {
   const { name, enabled, backend, issue, blocked, current } = device;
   const unavailable = !!issue || blocked || backend === 'unavailable';
   const locked = offline || !!pending || unavailable;
+  const drop = import.meta.env.DEV && dropLink(device);
+
+  function openList(view: ListView | null) {
+    if (busy.current) return;
+    setError(undefined);
+    setList(view);
+  }
 
   function ask(target: Dialog | null) {
     if (busy.current) return;
@@ -45,6 +54,7 @@ function Controls({ device, names, choose, offline }: {
     setError(undefined);
     try {
       await apply(name, command);
+      if (command.action === 'connect' || command.action === 'activate') setList(null);
       setDialog(null);
       return true;
     } catch (failure) {
@@ -80,11 +90,19 @@ function Controls({ device, names, choose, offline }: {
               enabled ? ask({ action: 'radio' }) : submit({ action: 'radio', enabled: true })} />
         )}
       </div>
+      {import.meta.env.DEV && device.simulated && (
+        <div className={wifi.simulation}>
+          <strong><FlaskConical size={15} />模拟模式</strong>
+          <span>加密网络密码 <code>{simulationPassword}</code></span>
+          <Button variant="default" size="xs" disabled={locked || !drop} loading={pending === 'dropLink'}
+            onClick={() => drop && submit(drop)}>模拟掉线</Button>
+        </div>
+      )}
       {unavailable && (
         <Alert color="orange">{blocked ? '无线网卡已被硬件锁定, 请检查主机的无线开关.' :
           issue || '请检查主机上的 NetworkManager 或 Netplan 和 wpa_supplicant 配置.'}</Alert>
       )}
-      {!dialog && error != null && <Failure error={error} />}
+      {!dialog && (!list || unavailable) && error != null && <Failure error={error} />}
       {(current || !unavailable) && (
         <div className={wifi.current} data-active={!!current}>
           {current ? <Icon size={22} /> : <WifiOff size={21} />}
@@ -107,9 +125,10 @@ function Controls({ device, names, choose, offline }: {
       {!unavailable && <>
         <ReconnectSettings value={device.reconnect} disabled={locked} saving={pending === 'reconnect'}
           submit={submit} />
-        {(enabled || !!device.saved.length) && (
-          <Networks key={String(enabled)} device={device} disabled={locked} ask={ask} submit={submit} />
-        )}
+        <div className={wifi.networks}>
+          <Networks key={String(enabled)} device={device} disabled={locked} pending={!!pending}
+            view={dialog ? null : list} open={openList} error={error} ask={ask} submit={submit} />
+        </div>
       </>}
       {dialog && <WifiDialog device={device} target={dialog} submit={submit} close={() => ask(null)}
         pending={!!pending} disabled={locked} error={error} />}
@@ -134,7 +153,8 @@ export function Wifi({ names, offline }: { names: string[]; offline: boolean }) 
       {query.error && <Failure error={query.error} retry={query.refetch} />}
       {!device && query.isSuccess && <p className={wifi.muted}>正在等待无线网卡就绪...</p>}
       {device && (
-        <Controls key={device.name + ':' + device.backend} device={device}
+        // Remount the dialog and scan results when switching between real and simulated radios.
+        <Controls key={[device.name, device.backend, import.meta.env.DEV && !!device.simulated].join(':')} device={device}
           names={devices.map(d => d.name)} choose={choose} offline={offline || query.isError || query.isPaused} />
       )}
     </section>

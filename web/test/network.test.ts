@@ -1,7 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { apply, readHistory, scan } from '../src/network/api.ts';
-import { enableAutoConnect, newConnection, preview, validate, validMinutes } from '../src/network/form.ts';
+import {
+  changedConnection, dropLink, enableAutoConnect, newConnection, preview, simulationPassword, validate, validMinutes,
+} from '../src/network/form.ts';
 import { describe, speed } from '../src/network/format.ts';
 import type { Connection, Device } from '../src/network/types.ts';
 
@@ -16,6 +18,24 @@ const device: Device = {
   reconnect: { enabled: false, minutes: 60, paused: false, lastCheck: null, lastAttempt: null, result: null },
 };
 
+test('only connected simulated radios can trigger a link drop without manually disconnecting', async t => {
+  const radio = { ...device, name: 'sim0', simulated: true };
+  assert.equal(dropLink({ ...radio, simulated: false }), null);
+  assert.equal(dropLink({ ...device, name: radio.name }), null);
+  assert.equal(dropLink({ ...radio, enabled: false }), null);
+  assert.equal(dropLink({ ...radio, current: null }), null);
+  const action = dropLink(radio);
+  assert.ok(action);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  await apply(radio.name, action);
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url, '/api/network/wifi');
+  assert.equal(init?.method, 'POST');
+  assert.deepEqual(JSON.parse(String(init?.body)), { name: 'sim0', action: 'dropLink' });
+  assert.deepEqual(validate({ ...connection, password: simulationPassword }, 'networkManager'), {});
+  assert.deepEqual(validate({ ...connection, security: 'sae', password: simulationPassword }, 'netplan'), {});
+});
+
 test('show the access interruption warning before every operation affecting an active link', () => {
   const other = { ...profile, id: '2', ssid: 'Guest', active: false };
   for (const action of ['disconnect', 'radio', 'connect'] as const) {
@@ -28,6 +48,34 @@ test('show the access interruption warning before every operation affecting an a
   assert.equal(preview(device, { action: 'forget', profile }, connection).warning, true);
   assert.equal(preview(device, { action: 'forget', profile: other }, connection).warning, false);
   assert.equal(preview({ ...device, current: null, saved: [] }, { action: 'connect' }, connection).warning, false);
+});
+
+test('confirm disconnect and radio scope for both simulated and physical connections', () => {
+  for (const simulated of [true, false]) {
+    const radio = { ...device, simulated, reconnect: { ...device.reconnect, enabled: true } };
+    const off = preview(radio, { action: 'radio' }, connection);
+    const disconnect = preview(radio, { action: 'disconnect' }, connection);
+    assert.equal(off.title, '关闭全局 Wi-Fi?');
+    assert.equal(off.verb, '关闭');
+    assert.equal(disconnect.title, '断开 Wi-Fi 连接?');
+    assert.equal(disconnect.verb, '断开');
+    for (const dialog of [off, disconnect]) {
+      assert.equal(dialog.name, 'Studio');
+      assert.ok(dialog.warning && dialog.pausesReconnect);
+    }
+    const idle = preview({ ...device, simulated, backend: 'netplan', current: null, saved: [] },
+      { action: 'radio' }, connection);
+    assert.equal(idle.title, '关闭 Wi-Fi?');
+    assert.ok(idle.warning && !idle.globalRadio && !idle.pausesReconnect);
+  }
+});
+
+test('polling invalidates radio and disconnect confirmations only when their target changes', () => {
+  assert.equal(changedConnection(device, { ...device, current: { ...device.current!, signal: 45 } }), false);
+  assert.equal(changedConnection(device, { ...device, current: null }), true);
+  assert.equal(changedConnection(device, { ...device, enabled: false }), true);
+  assert.equal(changedConnection(device, { ...device, saved: [{ ...profile, id: '2' }] }), true);
+  assert.equal(changedConnection(device, { ...device, current: { ...device.current!, ssid: 'Guest' } }), true);
 });
 
 test('only forgetting the last saved Netplan profile clears adapter settings', () => {

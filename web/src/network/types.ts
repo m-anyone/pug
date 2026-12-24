@@ -32,6 +32,7 @@ export type Saved = {
 
 export type Device = {
   name: string;
+  simulated?: boolean;
   backend: 'networkManager' | 'netplan' | 'unavailable';
   enabled: boolean;
   blocked: boolean;
@@ -51,7 +52,7 @@ export type Connection = {
 
 export type Command =
   | { action: 'radio'; enabled: boolean }
-  | { action: 'disconnect' }
+  | { action: 'disconnect' | 'dropLink' }
   | { action: 'activate' | 'forget' | 'enableAutoConnect'; id: string }
   | { action: 'reconnect'; enabled: boolean; minutes: number }
   | Connection;

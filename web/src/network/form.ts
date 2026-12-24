@@ -1,5 +1,13 @@
 import type { AccessPoint, Connection, Device, Dialog, Saved } from './types.ts';
 
+export const simulationPassword = 'pug-wifi';
+
+// Use the backend flag even if a real adapter has the same name as a simulated one.
+export function dropLink(device: Device) {
+  if (!device.simulated || !device.enabled || !device.current) return null;
+  return { action: 'dropLink' } as const;
+}
+
 export function newConnection(point?: AccessPoint): Connection {
   return {
     action: 'connect', hidden: !point, ssid: point?.ssid ?? '',
@@ -38,19 +46,31 @@ export function validMinutes(minutes: number | string): minutes is number {
   return typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 1 && minutes <= 60;
 }
 
+// Bind confirmation to the connection the user saw, ignoring signal and speed fluctuations.
+export function changedConnection(initial: Device, latest: Device) {
+  return initial.name !== latest.name || initial.backend !== latest.backend ||
+    !!initial.simulated !== !!latest.simulated || initial.enabled !== latest.enabled ||
+    initial.current?.ssid !== latest.current?.ssid || initial.current?.security !== latest.current?.security ||
+    initial.saved.find(p => p.active)?.id !== latest.saved.find(p => p.active)?.id;
+}
+
 // Include an active network discovered by polling after the dialog opened.
 export function preview(device: Device, target: Dialog, form: Connection) {
   const { action } = target;
   const active = device.current?.ssid ?? device.saved.find(p => p.active)?.ssid;
   const switching = !!active && (action === 'connect' || action === 'activate');
-  const warning = switching || action === 'disconnect' || action === 'radio' ||
+  const interrupt = action === 'disconnect' || action === 'radio';
+  const globalRadio = action === 'radio' && device.backend === 'networkManager';
+  const pausesReconnect = interrupt && device.reconnect.enabled && !device.reconnect.paused;
+  const warning = switching || interrupt ||
     (action === 'forget' && (target.profile.active || active === target.profile.ssid));
   // Netplan shares interface settings across the adapter's saved networks.
   const clearsSettings = action === 'forget' && device.backend === 'netplan' &&
     device.saved.length === 1 && device.saved[0].id === target.profile.id;
   const verb = { connect: '连接', activate: '连接', disconnect: '断开', radio: '关闭', forget: '忘记' }[action];
-  const title = action === 'connect' && form.hidden ? '连接隐藏网络' :
+  const title = globalRadio ? '关闭全局 Wi-Fi?' : action === 'disconnect' ? '断开 Wi-Fi 连接?' :
+    action === 'connect' && form.hidden ? '连接隐藏网络' :
     switching ? '切换 Wi-Fi?' : `${verb} Wi-Fi?`;
   const name = action === 'connect' ? form.ssid : 'profile' in target ? target.profile.ssid : active;
-  return { active, name, switching, warning, clearsSettings, title, verb };
+  return { active, name, switching, warning, clearsSettings, globalRadio, pausesReconnect, title, verb };
 }
