@@ -21,7 +21,6 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
     = useWorkspace(snapshot);
   const taskId = draft?.base?.id;
   const latest = taskId ? snapshot.tasks.filter(t => t.id === taskId) : snapshot.tasks;
-  const sequence = latest.map(t => t.last?.id).join();
   return (
     <>
       <div className={`${shared.pageHeader} ${styles.header}`}>
@@ -55,7 +54,9 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
           <TaskList snapshot={snapshot} order={order} setOrder={setOrder} edit={select} run={run}
             remove={remove} loading={load.isPending ? load.variables : undefined} />
         )}
-        {(!draft || taskId) && <History key={sequence} timezone={snapshot.timezone} taskId={taskId} />}
+        {(!draft || taskId) && (
+          <History key={taskId} timezone={snapshot.timezone} taskId={taskId} latest={latest.map(t => t.last)} />
+        )}
       </Stack>
       {command && <Confirm command={command} timezone={snapshot.timezone} dismiss={() => ask(null)} done={done} />}
       {leaving && <Discard stay={() => setLeaving(null)} leave={() => go(leaving, true)} />}

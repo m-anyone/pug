@@ -7,8 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { summary } from '../src/tasks/api.ts';
 import { edit } from '../src/tasks/form.ts';
+import { historyQuery } from '../src/tasks/historyCache.ts';
 import { taskOrderPreference, taskRows, type TaskOrder } from '../src/tasks/rows.ts';
-import type { Plan, Snapshot, Summary, Task } from '../src/tasks/types.ts';
+import type { Plan, Run, Snapshot, Summary, Task } from '../src/tasks/types.ts';
 
 test('the browser restores task order separately for each installation and defaults on invalid values', () => {
   const preference = taskOrderPreference('/pug/');
@@ -69,7 +70,7 @@ test('restored tasks show run times in the target zone without a clock or zone l
     next: [first, first + 86400, first + 172800],
   };
   const snapshot: Snapshot = { timezone, time: first - 60, tasks: [summary(task)], users: [] };
-  client.setQueryData(['task-runs', undefined], []);
+  client.setQueryData(historyQuery().queryKey, []);
   const render = (original: Task, order: TaskOrder = 'none') => renderToStaticMarkup(createElement(MantineProvider, null,
     createElement(QueryClientProvider, { client },
       createElement(TaskList, { snapshot, order }),
@@ -84,7 +85,24 @@ test('restored tasks show run times in the target zone without a clock or zone l
   assert.ok(html.includes('2026-03-02 03:00'));
   assert.equal(html.match(/>03:00</g)?.length, 3);
   assert.ok(html.includes('暂无运行记录'));
+  assert.match(html, /<button [^>]*aria-label="运行日志 每日重启"[^>]*aria-haspopup="dialog"[^>]*><span [^>]*><svg/);
+  assert.ok(html.includes('保留 90 天'));
   assert.ok(!html.includes('主机时间') && !html.includes(timezone));
+
+  const rows = Array.from({ length: 21 }, (_, i): Run => ({
+    id: 42 - i, taskId: task.id, name: task.name, user: '', action: 'reboot', trigger: 'scheduled',
+    startedAt: first - i * 60, durationMs: 120, exitCode: null, status: 'success',
+  }));
+  client.setQueryData(historyQuery(task.id).queryKey, rows);
+  const dialog = renderToStaticMarkup(createElement(MantineProvider, null,
+    createElement(QueryClientProvider, { client },
+      createElement(History, { timezone, taskId: task.id, inDialog: true }),
+    )));
+  assert.ok(dialog.includes('aria-label="运行日志"'));
+  assert.ok(dialog.includes('保留 90 天') && dialog.includes('下一页'));
+  assert.equal(dialog.match(/data-label="开始时间"/g)?.length, 20);
+  assert.ok(dialog.includes('2026-03-02 03:00'));
+  assert.ok(!dialog.includes('2026-03-02 02:40'));
 
   const earlier = { ...task, revision: 'r0' };
   assert.ok(!render(earlier).includes(timezone));

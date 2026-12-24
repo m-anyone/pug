@@ -1,6 +1,8 @@
-import { ActionIcon, Group, NativeSelect, Tooltip } from '@mantine/core';
-import { ArrowDown, ArrowUp, ArrowUpDown, List, Pencil, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { ActionIcon, Group, Modal, NativeSelect, Tooltip } from '@mantine/core';
+import { ArrowDown, ArrowUp, ArrowUpDown, History as HistoryIcon, List, Pencil, Trash2 } from 'lucide-react';
 import shared from '../shared/shared.module.css';
+import { History } from './History';
 import { describe } from './plans';
 import { taskOrders, taskRows, type TaskOrder } from './rows';
 import { RunButton } from './RunButton';
@@ -23,6 +25,8 @@ export function TaskList({ snapshot, order, setOrder, edit, run, remove, loading
   remove: (task: Summary) => void;
   loading?: number;
 }) {
+  const [historyId, setHistoryId] = useState<number | null>(null);
+  const selected = snapshot.tasks.find(task => task.id === historyId);
   const rows = taskRows(snapshot, order);
   const { Icon, next: nextOrder, title } = sortActions[order];
   return (
@@ -68,6 +72,12 @@ export function TaskList({ snapshot, order, setOrder, edit, run, remove, loading
                   <td data-label="操作">
                     <Group justify="end" wrap="nowrap" gap={0}>
                       <RunButton task={task} run={run} compact disabled={!!loading} unavailable={unavailable} />
+                      <Tooltip label="运行日志">
+                        <ActionIcon variant="subtle" size="lg" color="gray" aria-label={`运行日志 ${task.name}`}
+                          aria-haspopup="dialog" disabled={!!loading} onClick={() => setHistoryId(task.id)}>
+                          <HistoryIcon size={16} />
+                        </ActionIcon>
+                      </Tooltip>
                       <Tooltip label="编辑">
                         <ActionIcon variant="subtle" size="lg" color="gray" aria-label={`编辑 ${task.name}`}
                           loading={loading === task.id} disabled={!!loading} onClick={() => edit(task)}><Pencil size={16} /></ActionIcon>
@@ -84,6 +94,12 @@ export function TaskList({ snapshot, order, setOrder, edit, run, remove, loading
           </table>
         </div>
       )}
+      <Modal opened={!!selected} centered size="xl" onClose={() => setHistoryId(null)}
+        title={<strong className={styles.title}>运行日志 · {selected?.name}</strong>}
+        closeButtonProps={{ 'aria-label': '关闭' }}>
+        {selected && <History key={selected.id} inDialog timezone={snapshot.timezone}
+          taskId={selected.id} latest={[selected.last]} />}
+      </Modal>
     </section>
   );
 }

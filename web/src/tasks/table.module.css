@@ -6,6 +6,8 @@
 .muted { font-size: 13px; }
 .empty { text-align: center; padding: 32px 0; }
 .scroll { overflow: auto; margin-top: 16px; max-height: 465px; }
+.title { overflow-wrap: anywhere; }
+.dialog .scroll { max-height: min(465px, 55dvh); }
 .panel table { width: 100%; border-spacing: 0; text-align: left; }
 .panel :is(td, th), .sort { padding: 12px 10px; }
 .panel th {
