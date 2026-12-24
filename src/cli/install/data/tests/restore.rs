@@ -101,7 +101,7 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
 
     sqlx::query(
         "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,output)
-         SELECT id,task_key,'backup','root',?,'manual',60,'success','source-only output'
+         SELECT id,task_key,'backup','root',?,'manual',unixepoch(),'success','source-only output'
          FROM main.task WHERE id=?",
     )
     .bind(&saved.revision)

@@ -11,7 +11,7 @@ import sys
 import time
 
 from restore_backup import BackupProbe
-from restore_logs import LogProbe, check_command, check_worker_log
+from restore_logs import LogProbe, RunLogProbe, check_command, check_worker_log
 from restore_reboot import RebootProbe
 from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
 from restore_traffic import TrafficProbe
@@ -242,7 +242,8 @@ def run_fixture(binary):
         probe.request("network/wifi", {"name": name, "action": "reconnect",
                       "enabled": False, "minutes": 15}, expected=204)
     old_run = probe.execute()
-    manual, _ = probe.check_manual()
+    manual, lookup = probe.check_manual()
+    run_logs = RunLogProbe(probe, RUN_DB, manual, lookup)
     root = RootProbe(probe)
     config_path = ROOT / "config.toml"
     defaults = config_path.read_bytes()
@@ -252,6 +253,7 @@ def run_fixture(binary):
     run(CLI, "restart")
     probe.check_local_run(old_run)
     logs.check_retained()
+    run_logs.check_retained()
     check_command(probe, "system", "重启 Pug 服务")
     root.save()
     root.execute()
@@ -260,6 +262,7 @@ def run_fixture(binary):
     run(CLI, "install")
     probe.check_local_run(old_run)
     logs.check_retained()
+    run_logs.check_retained()
     check_command(probe, "system", "安装或修复 Pug", count=2)
     assert check_network(probe, profiles) == profiles
     traffic.check(probe)
@@ -317,6 +320,7 @@ def run_fixture(binary):
             probe.request("logs", expected=401)
             probe.sign_in()
             logs.check_fresh()
+            run_logs.check_fresh()
             logs = LogProbe(probe, RUN_DB)
             probe.request(old_lookup, expected=404)
             new_run = probe.execute()
@@ -362,6 +366,7 @@ def run_fixture(binary):
     probe.request("logs", expected=401)
     probe.sign_in()
     logs.check_fresh()
+    run_logs.check_fresh()
     probe.request(probe.lookup, expected=404)
     task = probe.request(probe.task)
     assert not any(plan["enabled"] for plan in task["plans"])
