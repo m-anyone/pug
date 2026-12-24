@@ -2,7 +2,10 @@ use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection, types::Json};
 
 use super::{Definition, Error, Result, Run, Tasks, schedule, validate_key};
-use crate::system;
+use crate::{
+    audit::{Category, Outcome},
+    system,
+};
 
 #[derive(FromRow)]
 pub(super) struct Record {
@@ -101,41 +104,57 @@ impl Tasks {
         if timezone != system::local_timezone() {
             return Err(Error::Conflict);
         }
-        let mut tx = self.write(token).await?;
-        let saved = if let Some((id, base)) = target {
+        let (mut tx, actor) = self.write(token).await?;
+        let (saved, event) = if let Some((id, base)) = target {
             let row = Record::read(&mut tx, id).await?;
             row.check(base, timezone)?;
             // The user's confirmation and existing history refer to this task type.
             if row.definition.action != task.action {
                 return Err(Error::Invalid("请为其他任务类型新建任务"));
             }
-            sqlx::query_as::<_, Record>(
+            let saved = sqlx::query_as::<_, Record>(
                 "UPDATE task SET definition=?, version=version+1, saved_minute=unixepoch()/60
                  WHERE id=? RETURNING *",
             )
             .bind(Json(&task))
             .bind(id)
             .fetch_one(&mut *tx)
-            .await?
+            .await?;
+            (saved, Some(("修改任务", task.changes(id, &row.definition))))
         } else {
             // A lost response can safely be retried with the same creation key.
-            let row = sqlx::query_as::<_, Record>(
+            let inserted = sqlx::query_as::<_, Record>(
                 "INSERT INTO task (definition,request_id) VALUES (?,?)
-                 ON CONFLICT(request_id) DO UPDATE SET request_id=excluded.request_id RETURNING *",
+                 ON CONFLICT(request_id) DO NOTHING RETURNING *",
             )
             .bind(Json(&task))
             .bind(key)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
-            if row.definition != task {
-                return Err(Error::Conflict);
+            if let Some(row) = inserted {
+                let detail = task.summary(row.id);
+                (row, Some(("创建任务", detail)))
+            } else {
+                // A retry returns the existing view with its original audit event.
+                let row = sqlx::query_as::<_, Record>("SELECT * FROM task WHERE request_id=?")
+                    .bind(key)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                if row.definition != task {
+                    return Err(Error::Conflict);
+                }
+                (row, None)
             }
-            row
         };
         let last = Run::last(&mut tx, saved.id).await?;
         let view = saved.view(timezone, system::unix_time() as i64, last)?;
         if view.next.is_empty() && view.task.plans.iter().any(|p| p.enabled) {
             return Err(Error::Invalid("当前时区暂无可用的运行时间, 请调整计划"));
+        }
+        if let Some((action, detail)) = event {
+            actor
+                .write(&mut tx, Category::Tasks, Outcome::Success, action, &detail)
+                .await?;
         }
         tx.commit().await?;
         Ok(view)
@@ -143,10 +162,9 @@ impl Tasks {
 
     pub(crate) async fn delete(&self, token: &str, id: i64, base: &str) -> Result<()> {
         let _guard = system::SETTINGS_LOCK.read().await;
-        let mut tx = self.write(token).await?;
-        Record::read(&mut tx, id)
-            .await?
-            .check(base, &system::local_timezone())?;
+        let (mut tx, actor) = self.write(token).await?;
+        let task = Record::read(&mut tx, id).await?;
+        task.check(base, &system::local_timezone())?;
         if Run::active(&mut tx, id).await? {
             return Err(Error::Busy);
         }
@@ -159,6 +177,15 @@ impl Tasks {
         sqlx::query("DELETE FROM task WHERE id=?")
             .bind(id)
             .execute(&mut *tx)
+            .await?;
+        actor
+            .write(
+                &mut tx,
+                Category::Tasks,
+                Outcome::Success,
+                "删除任务",
+                &task.definition.summary(id),
+            )
             .await?;
         tx.commit().await?;
         Ok(())

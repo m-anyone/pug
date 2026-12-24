@@ -10,8 +10,11 @@ use serde_json::{Value, json};
 use super::{ApiError, App, Session};
 use crate::{
     system,
-    tasks::{Definition, Error, Manual, Run, Task, schedule::Plan},
+    tasks::{Error, Run, Task, schedule::Plan},
 };
+
+mod changes;
+use changes::{create, delete, reboot, run, update};
 
 pub(super) fn routes() -> Router<App> {
     // Scope the larger body allowance to scripts. JSON escapes can expand
@@ -74,127 +77,6 @@ async fn preview(_: Session, Json(input): Json<Preview>) -> Result<Json<Value>, 
     let time = system::unix_time() as i64;
     let next = crate::tasks::preview(&input.plans, &timezone, time)?;
     Ok(Json(json!({"time":time,"timezone":timezone,"next":next})))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Save {
-    task: Definition,
-    timezone: String,
-    request_id: Option<String>,
-    revision: Option<String>,
-}
-
-fn revision(value: Option<String>) -> Result<String, ApiError> {
-    value.filter(|s| !s.is_empty()).ok_or(ApiError(
-        StatusCode::PRECONDITION_REQUIRED,
-        "请先读取当前任务",
-    ))
-}
-
-async fn create(
-    session: Session,
-    State(app): State<App>,
-    Json(body): Json<Save>,
-) -> Result<Json<Task>, ApiError> {
-    if body.revision.is_some() {
-        return Err(Error::Conflict.into());
-    }
-    Ok(Json(
-        app.tasks
-            .save(
-                &session.token,
-                None,
-                body.task,
-                &body.timezone,
-                body.request_id.as_deref(),
-            )
-            .await?,
-    ))
-}
-
-async fn update(
-    session: Session,
-    State(app): State<App>,
-    Path(id): Path<i64>,
-    Json(body): Json<Save>,
-) -> Result<Json<Task>, ApiError> {
-    let base = revision(body.revision)?;
-    Ok(Json(
-        app.tasks
-            .save(
-                &session.token,
-                Some((id, &base)),
-                body.task,
-                &body.timezone,
-                None,
-            )
-            .await?,
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Action {
-    revision: Option<String>,
-    request_id: Option<String>,
-}
-
-async fn delete(
-    session: Session,
-    State(app): State<App>,
-    Path(id): Path<i64>,
-    Json(body): Json<Action>,
-) -> Result<StatusCode, ApiError> {
-    app.tasks
-        .delete(&session.token, id, &revision(body.revision)?)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn run(
-    session: Session,
-    State(app): State<App>,
-    Path(id): Path<i64>,
-    Json(body): Json<Action>,
-) -> Result<Json<Run>, ApiError> {
-    Ok(Json(
-        app.tasks
-            .manual(
-                session.token,
-                id,
-                revision(body.revision)?,
-                Manual::Script(body.request_id),
-            )
-            .await?,
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Reboot {
-    revision: Option<String>,
-    request_id: String,
-    confirm: bool,
-}
-
-async fn reboot(
-    session: Session,
-    State(app): State<App>,
-    Path(id): Path<i64>,
-    Json(body): Json<Reboot>,
-) -> Result<Json<Run>, ApiError> {
-    super::reboot::confirm(body.confirm)?;
-    Ok(Json(
-        app.tasks
-            .manual(
-                session.token,
-                id,
-                revision(body.revision)?,
-                Manual::Reboot(body.request_id),
-            )
-            .await?,
-    ))
 }
 
 #[derive(Deserialize)]

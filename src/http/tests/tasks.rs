@@ -158,6 +158,42 @@ async fn script_crud_preview_and_stale_writes_on_a_subpath() -> Result<()> {
             .status(),
         StatusCode::NOT_FOUND
     );
+    // A replayed POST left one creation event. Deleting the task retains
+    // the audit trail, including the rejected stale edits.
+    let log = response_json(
+        call(
+            &app,
+            "/ops/api/logs?category=tasks",
+            "GET",
+            Value::Null,
+            &cookie,
+        )
+        .await,
+    )
+    .await?;
+    let rows = log["records"].as_array().unwrap();
+    let changes = rows
+        .iter()
+        .filter(|row| row["result"] == "success")
+        .map(|row| row["action"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(changes, ["删除任务", "修改任务", "创建任务"]);
+    assert!(
+        rows.iter()
+            .any(|r| r["detail"].as_str().unwrap().contains("已修改名称"))
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r["actor"] == name && r["ip"] == "127.0.0.1")
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r["result"] == "failure" && r["action"] == "删除任务")
+    );
+    assert!(rows[0]["detail"].as_str().unwrap().contains("网站配置备份"));
+    for secret in [&token, "xxxxxxxxxx", "0123456789abcdef0123456789abcdef"] {
+        assert!(!log.to_string().contains(secret));
+    }
     Ok(())
 }
 
@@ -181,6 +217,7 @@ async fn tasks_accept_omitted_plans_and_removing_the_last_plan() -> Result<()> {
     assert_eq!(manual["next"], json!([]));
     let path = format!("/api/tasks/{}", manual["id"]);
     body["revision"] = manual["revision"].clone();
+    body["task"]["code"] = json!("echo private_marker");
     body["task"]["plans"] = json!([{"kind":"daily","cron":"0 3 * * *","enabled":true}]);
     let scheduled = write(&path, "PUT", body.clone()).await?;
     assert_eq!(scheduled["next"].as_array().unwrap().len(), 3);
@@ -190,6 +227,21 @@ async fn tasks_accept_omitted_plans_and_removing_the_last_plan() -> Result<()> {
     assert_eq!(cleared["plans"], json!([]));
     assert_eq!(cleared["next"], json!([]));
     assert!(cleared["last"].is_null());
+    let log = logs::read(&app, &cookie, "?category=tasks").await?;
+    let records = &log["records"];
+    assert!(
+        records[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("仅手动运行")
+    );
+    assert!(
+        records[1]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("已修改脚本内容, 运行计划")
+    );
+    assert!(!records.to_string().contains("private_marker"));
     Ok(())
 }
 

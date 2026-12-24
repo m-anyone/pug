@@ -150,5 +150,10 @@ async fn reboot_requires_fresh_confirmation_and_retries_only_return_the_original
             .status(),
         StatusCode::NOT_FOUND
     );
+    let log = logs::read(&app, &cookie, "?category=tasks&result=info").await?;
+    assert_eq!(log["total"], 1);
+    assert_eq!(log["records"][0]["action"], "手动触发重启");
+    assert_eq!(log["records"][0]["actor"], name);
+    assert!(!log.to_string().contains(&key));
     Ok(())
 }

@@ -41,6 +41,46 @@ impl Definition {
         }
     }
 
+    pub(super) fn summary(&self, id: i64) -> String {
+        let kind = if self.action.is_some() {
+            "重启主机".to_owned()
+        } else {
+            format!(
+                "{} 脚本, 执行用户 {}, 超时 {} 分钟",
+                self.interpreter, self.user, self.timeout
+            )
+        };
+        let schedule = if self.plans.is_empty() {
+            "仅手动运行".to_owned()
+        } else {
+            let active = self.plans.iter().filter(|plan| plan.enabled).count();
+            format!("共 {} 条计划, 已启用 {active} 条", self.plans.len())
+        };
+        format!("任务 #{id} {}, {kind}, {schedule}", self.name)
+    }
+
+    // A reviewer can identify a script replacement without retaining either
+    // revision of the script after the task is edited or removed.
+    pub(super) fn changes(&self, id: i64, previous: &Self) -> String {
+        let fields = [
+            (self.name != previous.name, "名称"),
+            (self.code != previous.code, "脚本内容"),
+            (self.interpreter != previous.interpreter, "解释器"),
+            (self.user != previous.user, "执行用户"),
+            (self.timeout != previous.timeout, "超时"),
+            (self.plans != previous.plans, "运行计划"),
+        ];
+        let changed: Vec<_> = fields
+            .into_iter()
+            .filter_map(|(changed, label)| changed.then_some(label))
+            .collect();
+        let mut detail = self.summary(id);
+        if !changed.is_empty() {
+            detail.push_str(&format!(", 已修改{}", changed.join(", ")));
+        }
+        detail
+    }
+
     // Also check restored presets before dispatch. The privileged action
     // accepts only its fixed identifier, a display name and a schedule.
     pub(super) fn validate_preset(&self) -> Result<()> {

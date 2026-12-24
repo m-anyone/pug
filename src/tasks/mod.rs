@@ -13,7 +13,9 @@ mod tests;
 mod units;
 mod worker;
 
+use crate::audit::Actor;
 use sqlx::SqlitePool;
+use std::net::IpAddr;
 
 pub(crate) use definition::{Action, Definition};
 pub(crate) use dispatch::Manual;
@@ -27,6 +29,7 @@ pub(crate) use worker::{ensure_idle, run as run_worker};
 pub(crate) struct Tasks {
     db: SqlitePool,
     allowed: Vec<String>,
+    client_ip: Option<IpAddr>,
     pub(crate) reboot: crate::reboot::request::Handler,
 }
 
@@ -55,7 +58,15 @@ impl Tasks {
         Self {
             db: db.clone(),
             allowed: config.users.clone(),
+            client_ip: None,
             reboot: crate::reboot::request::now,
+        }
+    }
+
+    pub(crate) fn with_ip(&self, ip: Option<IpAddr>) -> Self {
+        Self {
+            client_ip: ip,
+            ..self.clone()
         }
     }
 
@@ -65,15 +76,21 @@ impl Tasks {
 
     // A session may expire or be revoked while the client uploads a script.
     // Check again inside the same transaction that authorizes the change.
-    async fn write(&self, token: &str) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
+    async fn write(
+        &self,
+        token: &str,
+    ) -> Result<(sqlx::Transaction<'static, sqlx::Sqlite>, Actor)> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
-        if crate::auth::Accounts::session_on(&mut tx, token)
+        let name = crate::auth::Accounts::session_on(&mut tx, token)
             .await?
-            .is_none()
-        {
-            return Err(Error::Expired);
-        }
-        Ok(tx)
+            .ok_or(Error::Expired)?;
+        Ok((
+            tx,
+            Actor {
+                name,
+                ip: self.client_ip,
+            },
+        ))
     }
 }
 

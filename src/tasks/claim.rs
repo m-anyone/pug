@@ -1,7 +1,10 @@
 use sqlx::types::Json;
 
 use super::{Action, Error, Result, Run, Tasks, schedule, store::Record};
-use crate::system;
+use crate::{
+    audit::{Actor, Category, Outcome},
+    system,
+};
 
 pub(super) enum Trigger<'a> {
     Manual(&'a str, Option<&'a str>),
@@ -29,9 +32,12 @@ impl Tasks {
         trigger: Trigger<'_>,
     ) -> Result<Option<(Run, bool)>> {
         let _guard = system::SETTINGS_LOCK.read().await;
-        let mut tx = match trigger {
+        let (mut tx, actor) = match trigger {
             Trigger::Manual(token, _) | Trigger::Reboot(token, _) => self.write(token).await?,
-            Trigger::Scheduled(..) => self.db.begin_with("BEGIN IMMEDIATE").await?,
+            Trigger::Scheduled(..) => (
+                self.db.begin_with("BEGIN IMMEDIATE").await?,
+                Actor::local("调度器"),
+            ),
         };
         let zone = system::local_timezone();
         let row = Record::read(&mut tx, id).await?;
@@ -101,6 +107,31 @@ impl Tasks {
                 .bind(run.id)
                 .bind(Json(&task))
                 .execute(&mut *tx)
+                .await?;
+        }
+        // Record only the winning claim. The reboot request can terminate
+        // this process immediately, before the client receives a response.
+        if status == "skipped" {
+            // A skipped claim is final on insertion, before any status update.
+            let detail = format!("任务 #{id} {}, 运行 #{}, {reason}", task.name, run.id);
+            actor
+                .write(
+                    &mut tx,
+                    Category::Tasks,
+                    Outcome::Failure,
+                    "跳过计划任务",
+                    &detail,
+                )
+                .await?;
+        } else if manual || task.action.is_some() {
+            let action = match (manual, task.action) {
+                (false, _) => "触发定时重启",
+                (true, Some(Action::Reboot)) => "手动触发重启",
+                (true, None) => "手动运行脚本",
+            };
+            let detail = format!("任务 #{id} {}, 运行 #{}", task.name, run.id);
+            actor
+                .write(&mut tx, Category::Tasks, Outcome::Info, action, &detail)
                 .await?;
         }
         Run::prune(&mut tx, id).await?;

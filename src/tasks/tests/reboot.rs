@@ -75,6 +75,20 @@ async fn restored_reboot_deduplicates_triggers_and_records_outcomes_locally() ->
     tasks.reboot = || panic!("disarmed task dispatched");
     assert_eq!(tasks.history(Some(saved.id)).await?.len(), 3);
     assert_eq!(tasks.get(saved.id).await?.last.unwrap().id, failed.id);
+    let outcomes = || {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT result,detail FROM history.audit_log WHERE category='tasks'
+             AND actor='系统' AND action='提交重启请求' ORDER BY id",
+        )
+    };
+    let audit = outcomes().fetch_all(db.pool()).await?;
+    assert_eq!(audit.len(), 3);
+    assert_eq!(audit[0].0, "success");
+    assert!(audit[0].1.contains("定时运行") && audit[0].1.contains("系统已受理"));
+    assert_eq!(audit[1].0, "failure");
+    assert!(audit[1].1.contains("系统忙, 已跳过"));
+    assert_eq!(audit[2].0, "failure");
+    assert!(!audit[2].1.contains("rejected by systemd"));
     disarm(db.pool()).await?;
     assert!(tasks.get(saved.id).await?.next.is_empty());
     tasks.tick().await?;
@@ -90,6 +104,7 @@ async fn restored_reboot_deduplicates_triggers_and_records_outcomes_locally() ->
     assert!(task.task.plans.iter().all(|p| !p.enabled));
     assert!(task.last.is_none());
     assert!(restored.history(None).await?.is_empty());
+    assert!(outcomes().fetch_all(other.pool()).await?.is_empty());
     Ok(())
 }
 

@@ -26,6 +26,15 @@ fn launch_failure() -> Outcome {
     }
 }
 
+async fn results(tasks: &Tasks) -> anyhow::Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT result,detail FROM history.audit_log
+         WHERE category='tasks' AND actor='系统' AND action='执行脚本' ORDER BY id",
+    )
+    .fetch_all(&tasks.db)
+    .await?)
+}
+
 #[tokio::test]
 async fn restored_root_task_requires_a_current_grant_at_dispatch() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -66,6 +75,14 @@ async fn restored_root_task_requires_a_current_grant_at_dispatch() -> anyhow::Re
     assert!(!launch);
     assert_eq!(run.status, "skipped");
     assert_eq!(revoked.get(task.id).await?.task, task.task);
+    let skips: Vec<String> = sqlx::query_scalar(
+        "SELECT detail FROM history.audit_log WHERE category='tasks'
+         AND actor='调度器' AND action='跳过计划任务' AND result='failure'",
+    )
+    .fetch_all(db.pool())
+    .await?;
+    assert_eq!(skips.len(), 1);
+    assert!(skips[0].contains("执行用户已不可用"));
     let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM history.task_worker")
         .fetch_one(db.pool())
         .await?;
@@ -124,6 +141,45 @@ async fn one_worker_takes_the_snapshot_and_publishes_during_recovery() -> anyhow
     assert_eq!(saved.status, "success");
     assert_eq!(saved.output, Some(outcome.output));
     assert_eq!((saved.exit_code, saved.duration_ms), (Some(0), Some(123)));
+    let audit = results(&tasks).await?;
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].0, "success");
+    assert!(audit[0].1.contains("退出码 0"));
+    assert!(!audit[0].1.contains("example"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn restore_records_worker_timeout_once_while_panel_is_stopped() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pug.db");
+    let (tasks, _, task, run) = admit(&path).await?;
+    tasks.db.close().await;
+
+    let options = SqliteConnectOptions::new().filename(path.with_extension("task-runs.db"));
+    let mut worker = SqliteConnection::connect_with(&options).await?;
+    local_worker::take(&mut worker, run.id).await?;
+    let outcome = Outcome {
+        status: "timeout".into(),
+        output: "private transcript".into(),
+        exit_code: None,
+    };
+    for _ in 0..2 {
+        local_worker::publish(&mut worker, run.id, 120000, &outcome).await?;
+    }
+    worker.close().await?;
+
+    let db = Accounts::open(&path, true).await?;
+    let tasks = Tasks::new(db.pool(), &config::Tasks::default());
+    tasks.recover().await?;
+    let audit = results(&tasks).await?;
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].0, "failure");
+    let detail = &audit[0].1;
+    assert!(detail.contains(&format!("任务 #{} 示例任务, 手动运行 #{}", task.id, run.id)));
+    assert!(detail.contains("执行用户 pug-task"));
+    assert!(detail.contains("运行超时"));
+    assert!(!detail.contains("private transcript"));
     Ok(())
 }
 
