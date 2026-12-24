@@ -44,6 +44,7 @@ impl Accounts {
         let db = Self::connect(file, true, storage::pool(sessions, Some(history))?).await?;
         storage::initialize(&db.0).await?;
         crate::network::initialize(&db.0).await?;
+        crate::system::initialize_traffic(&db.0).await?;
         Ok(db)
     }
 

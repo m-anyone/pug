@@ -39,6 +39,7 @@ use session::Session;
 struct Services {
     db: Accounts,
     network: crate::network::Network,
+    monitor: system::Monitor,
     tasks: crate::tasks::Tasks,
     base_path: BasePath,
     cookie_name: String,
@@ -92,6 +93,7 @@ fn router_with_network(
     let state = Arc::new(Services {
         tasks,
         network,
+        monitor: system::Monitor::new(db.pool()),
         db,
         base_path: base.clone(),
         cookie_name: session::cookie_name(base.as_str()),
@@ -110,6 +112,7 @@ fn router_with_network(
         .route("/logout", post(session::logout))
         .route("/account", put(account::save))
         .route("/status", get(status))
+        .route("/status/traffic", get(traffic))
         .route("/network", get(network::overview))
         .route("/network/wifi", get(network::devices).post(network::change))
         .route("/network/wifi/scan", post(network::scan))
@@ -203,8 +206,15 @@ async fn check_update(
         })
 }
 
+async fn traffic(
+    _: Session,
+    State(state): State<App>,
+) -> Result<Json<system::DailyTraffic>, ApiError> {
+    Ok(Json(system::DailyTraffic::read(state.db.pool()).await?))
+}
+
 async fn status(session: Session, State(state): State<App>) -> Response {
-    let mut rx = system::subscribe();
+    let mut rx = state.monitor.subscribe();
     let stream = async_stream::stream! {
         loop {
             // Recheck long-lived streams after logouts and credential changes.

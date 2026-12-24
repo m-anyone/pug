@@ -47,8 +47,8 @@ impl FromRequestParts<App> for Session {
         let username = match (&parts.method, parts.uri.path()) {
             (
                 &Method::GET,
-                "/session" | "/logs" | "/status" | "/tasks" | "/tasks/runs" | "/network"
-                | "/network/wifi" | "/network/history",
+                "/session" | "/logs" | "/status" | "/status/traffic" | "/tasks" | "/tasks/runs"
+                | "/network" | "/network/wifi" | "/network/history",
             )
             | (&Method::POST, "/tasks/preview") => state.db.session(&token).await?,
             _ => state.db.renew_session(&token).await?,

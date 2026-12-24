@@ -15,7 +15,7 @@ mod simulation;
 mod tests;
 
 pub(crate) use history::{History, initialize};
-pub(crate) use interfaces::Overview;
+pub(crate) use interfaces::{NET, Overview, interface_kind};
 #[cfg(target_os = "linux")]
 use model::Security;
 pub(crate) use model::{AccessPoint, Action, Device};

@@ -7,7 +7,7 @@ use std::{
 };
 use sysinfo::{InterfaceOperationalState as State, Networks};
 
-const NET: &str = "/sys/class/net";
+pub(crate) const NET: &str = "/sys/class/net";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,14 +30,19 @@ pub struct Overview {
 }
 
 pub(super) fn kind(path: &Path) -> &'static str {
-    if path.join("phy80211").exists() || path.join("wireless").exists() {
-        "wifi"
-    } else if !path.join("device").exists() {
-        "virtual"
+    interface_kind(path).unwrap_or("virtual")
+}
+
+// Traffic accounting needs to distinguish a virtual interface from a failed sysfs lookup.
+pub(crate) fn interface_kind(path: &Path) -> std::io::Result<&'static str> {
+    if path.join("phy80211").try_exists()? || path.join("wireless").try_exists()? {
+        Ok("wifi")
+    } else if !path.join("device").try_exists()? {
+        Ok("virtual")
     } else if fs::read_to_string(path.join("type")).is_ok_and(|ty| ty.trim() == "1") {
-        "ethernet"
+        Ok("ethernet")
     } else {
-        "other"
+        Ok("other")
     }
 }
 

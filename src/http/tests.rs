@@ -103,6 +103,37 @@ async fn session_guards_settings_stream_and_updates() -> Result<()> {
 }
 
 #[tokio::test]
+async fn restore_daily_traffic_requires_a_live_session() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Accounts::open(&dir.path().join("pug.db"), true).await?;
+    let (name, password) = db.initialize().await?.unwrap();
+    let token = db.login(&name, password).await?.unwrap();
+    let cookie = format!("pug_session={token}");
+    let app = router(&Config::default(), db.clone())?;
+    let path = "/api/status/traffic";
+    assert_eq!(
+        call(&app, path, "GET", Value::Null, "").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = call(&app, path, "GET", Value::Null, &cookie).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = axum::body::to_bytes(response.into_body(), 16 * 1024).await?;
+    let chart: Value = serde_json::from_slice(&body)?;
+    chart["today"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::civil::Date>()?;
+    assert!(chart["daily"].as_array().unwrap().len() <= 90);
+    db.logout(&token).await?;
+    assert_eq!(
+        call(&app, path, "GET", Value::Null, &cookie).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn api_requests_renew_live_sessions_while_background_checks_preserve_expiry() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("test.db");
@@ -127,6 +158,7 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
         "/ops/pug/api/session",
         "/ops/pug/api/logs",
         "/ops/pug/api/status",
+        "/ops/pug/api/status/traffic",
         "/ops/pug/api/network",
         "/ops/pug/api/network/wifi",
         "/ops/pug/api/network/history",
