@@ -35,6 +35,7 @@ pub(super) fn pool(sessions: &Path, history: Option<&Path>) -> Result<SqlitePool
 }
 
 pub(super) async fn initialize(pool: &SqlitePool) -> Result<()> {
+    crate::audit::initialize(pool).await?;
     crate::tasks::storage::initialize(pool).await?;
     let mut db = pool.acquire().await?;
     super::session::initialize(&mut db).await

@@ -1,4 +1,5 @@
 mod account;
+mod logs;
 mod network;
 mod reboot;
 mod tasks;
@@ -34,6 +35,7 @@ async fn session_guards_settings_stream_and_updates() -> Result<()> {
     let app = router(&Config::default(), db.clone())?;
     for path in [
         "/api/session",
+        "/api/logs",
         "/api/system",
         "/api/status",
         "/api/update",
@@ -123,6 +125,7 @@ async fn api_requests_renew_live_sessions_while_background_checks_preserve_expir
     .await?;
     for path in [
         "/ops/pug/api/session",
+        "/ops/pug/api/logs",
         "/ops/pug/api/status",
         "/ops/pug/api/network",
         "/ops/pug/api/network/wifi",

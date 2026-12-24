@@ -1,4 +1,5 @@
 mod account;
+mod logs;
 mod network;
 #[cfg(debug_assertions)]
 pub(crate) mod preview;
@@ -99,10 +100,12 @@ fn router_with_network(
         client: config.proxy.client()?,
     });
     if !cfg!(test) {
+        crate::audit::start(state.db.pool());
         state.network.clone().start();
     }
     let api = Router::new()
         .route("/session", get(session::current))
+        .route("/logs", get(logs::list))
         .route("/login", post(session::login))
         .route("/logout", post(session::logout))
         .route("/account", put(account::save))
@@ -154,6 +157,15 @@ pub async fn serve(config: Config, db: Accounts) -> anyhow::Result<()> {
     crate::reboot::migrate(db.pool()).await?;
     crate::tasks::Tasks::new(db.pool(), &config.tasks)
         .start()
+        .await;
+    crate::audit::Actor::local("系统")
+        .record(
+            db.pool(),
+            crate::audit::Category::System,
+            crate::audit::Outcome::Info,
+            "启动 Pug 服务",
+            &format!("版本 {VERSION}"),
+        )
         .await;
     tracing::info!(version=VERSION, address=%listener.local_addr()?, base_path=config.http.base_path.as_str(), "Starting Pug");
     axum::serve(

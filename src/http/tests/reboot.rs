@@ -112,5 +112,18 @@ async fn immediate_reboot_requires_authenticated_same_origin_post_and_confirmati
     })?;
     let response = call(&unavailable, path, "POST", confirmed, &cookie).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let log = logs::read(&app, &cookie, "?category=system").await?;
+    let records = log["records"].as_array().unwrap();
+    assert_eq!(records.len(), 4);
+    assert_eq!(records[0]["result"], "failure");
+    assert!(records[1]["detail"].as_str().unwrap().contains("系统忙"));
+    assert_eq!(records[2]["result"], "success");
+    assert_eq!(records[3]["action"], "请求立即重启");
+    assert!(
+        records
+            .iter()
+            .all(|r| r["actor"] == name && r["ip"] == "127.0.0.1")
+    );
+    assert!(!log.to_string().contains("simulated failure"));
     Ok(())
 }
