@@ -80,14 +80,12 @@ pub enum Command {
     /// Check GitHub Releases for updates
     #[command(hide = !crate::update::ENABLED)]
     CheckUpdate,
-    /// Verify and install a compatible GitHub release
+    /// Verify and install a newer GitHub release
     #[command(hide = !crate::update::ENABLED)]
     Update {
-        /// Intermediate version in x.y.z format (default: latest release)
+        /// Target version in x.y.z format (default: latest release)
         version: Option<String>,
     },
-    #[command(hide = true)]
-    CheckUpgradeFrom { version: String },
     /// Restore the previous executable
     Rollback,
 }
@@ -101,6 +99,17 @@ pub enum ConfigAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_executable_reports_the_release_version() {
+        // The updater probes a private copy before renaming it to pug.
+        let Err(output) = Cli::try_parse_from(["next", "--version"]) else {
+            panic!("expected version output");
+        };
+        assert_eq!(output.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert_eq!(output.to_string(), format!("pug {}\n", crate::VERSION));
+    }
+
     #[test]
     fn options_are_validated() {
         <Cli as clap::CommandFactory>::command().debug_assert();
@@ -123,11 +132,9 @@ mod tests {
         assert!(Cli::try_parse_from(["pug", "config", "check"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "update"]).is_ok());
         assert!(matches!(
-            Cli::try_parse_from(["pug", "update", "1.0.30"]).unwrap().command,
-            Command::Update { version: Some(tag) } if tag == "1.0.30"
+            Cli::try_parse_from(["pug", "update", "1.2.3"]).unwrap().command,
+            Command::Update { version: Some(tag) } if tag == "1.2.3"
         ));
-        assert!(Cli::try_parse_from(["pug", "check-upgrade-from", "1.0.1"]).is_ok());
-        assert!(Cli::try_parse_from(["pug", "scheduled-reboot"]).is_err());
         assert!(Cli::try_parse_from(["pug", "task-worker", "17"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "task-worker", "0"]).is_err());
         assert!(Cli::try_parse_from(["pug", "task-worker", "17", "extra"]).is_err());

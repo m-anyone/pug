@@ -9,7 +9,7 @@ fn github_release_selects_the_exact_architecture_and_keeps_the_web_response_stab
         "prerelease": false,
         "draft": false,
         "published_at": "2026-01-01T00:00:00Z",
-        "body": "<!-- pug-upgrade-from:1.2.2 -->\r\n\r\nNotes",
+        "body": "Notes",
         "assets": [
             {"name": "pug-linux-arm64", "size": 123, "digest": format!("sha256:{}", "ab".repeat(32))},
             {"name": "pug-linux-amd64", "size": 456, "digest": format!("sha256:{}", "cd".repeat(32))},

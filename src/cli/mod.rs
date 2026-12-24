@@ -48,7 +48,7 @@ pub async fn run() -> Result<()> {
         update::require_enabled()?;
     }
     match command {
-        Command::Logs { .. } | Command::Status | Command::CheckUpgradeFrom { .. } => {}
+        Command::Logs { .. } | Command::Status => {}
         #[cfg(debug_assertions)]
         Command::Preview { .. } => {}
         _ => require_root()?,
@@ -169,7 +169,6 @@ async fn execute(command: &Command) -> Result<Option<String>> {
                 notes
             );
         }
-        Command::CheckUpgradeFrom { version } => update::check_upgrade_from(version)?,
         Command::Update { .. } | Command::Rollback => {
             install::check_root(Path::new(ROOT))?;
             let cfg = config()?;

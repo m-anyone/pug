@@ -7,7 +7,7 @@ use reqwest::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use super::{REPOSITORY, VERSION, assets, compatibility, require_enabled};
+use super::{REPOSITORY, VERSION, assets, require_enabled};
 
 #[derive(Debug, thiserror::Error)]
 #[error("The upstream repository has no published release")]
@@ -24,8 +24,6 @@ pub struct Update {
     // Keep the exact asset metadata from this check for the CLI download.
     #[serde(skip)]
     pub(super) assets: Vec<assets::ReleaseAsset>,
-    #[serde(skip)]
-    pub(super) sources: String,
 }
 
 #[derive(Deserialize)]
@@ -56,29 +54,16 @@ impl Release {
         if let Some(tag) = requested {
             ensure!(tag == self.tag_name, "Unexpected release for Pug {tag}");
         }
-        let target = stable(&self.tag_name)?;
-        let current = stable(current)?;
-        let available = target > current;
-        let (sources, notes) = compatibility::split_notes(self.body.as_deref().unwrap_or_default());
-        // An older or identical release can still answer "am I up to date?".
-        if available {
-            compatibility::check(
-                current,
-                target,
-                sources.context(compatibility::InvalidSources)?,
-            )?;
-        }
         Ok(Update {
-            available,
+            available: stable(&self.tag_name)? > stable(current)?,
             url: format!(
                 "https://github.com/{REPOSITORY}/releases/tag/{}",
                 self.tag_name
             ),
             version: self.tag_name,
-            notes: notes.to_owned(),
+            notes: self.body.unwrap_or_default(),
             published_at: self.published_at,
             assets: self.assets,
-            sources: sources.unwrap_or_default().to_owned(),
         })
     }
 }
@@ -87,7 +72,7 @@ pub async fn check(client: &Client) -> Result<Update> {
     fetch(client, None).await
 }
 
-// Validate an explicit intermediate version before using it as a URL segment.
+// Validate the target version before using it as a URL segment.
 fn endpoint(current: &str, requested: Option<&str>) -> Result<String> {
     let base = format!("https://api.github.com/repos/{REPOSITORY}/releases");
     if let Some(tag) = requested {

@@ -1,7 +1,6 @@
 //! Manual release checks and CLI-only upgrades.
 
 mod assets;
-mod compatibility;
 mod release;
 mod service;
 mod switch;
@@ -19,7 +18,6 @@ use crate::{
     cli::{CACHE, PROGRAM, private_dir},
     config::Http,
 };
-pub use compatibility::{Incompatible, InvalidSources, check_upgrade_from};
 use release::stable;
 pub use release::{NoRelease, check};
 pub use service::wait_ready;
@@ -63,13 +61,7 @@ pub async fn install(
 
     let asset = assets::select(&update.assets, std::env::consts::ARCH)?;
     if confirm(&update.version)? {
-        apply(
-            root,
-            http,
-            &update.version,
-            Some((client, asset, &update.sources)),
-        )
-        .await?;
+        apply(root, http, &update.version, Some((client, asset))).await?;
         println!("Updated to Pug {}.", update.version);
         return Ok(Some(update.version));
     }
@@ -97,14 +89,14 @@ async fn apply(
     root: &Path,
     http: &Http,
     target: &str,
-    release: Option<(&Client, assets::Asset, &str)>,
+    release: Option<(&Client, assets::Asset)>,
 ) -> Result<()> {
     // Let Ctrl+C and SSH disconnects cancel a download cleanly. After switching starts
     // this short-lived CLI must finish its health check or recover the previous binary.
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut hangup = signal(SignalKind::hangup())?;
     let download;
-    let candidate = if let Some((client, asset, sources)) = release {
+    let candidate = if let Some((client, asset)) = release {
         // The OS can purge /var/cache independently of the installed program.
         let cache = Path::new(CACHE);
         private_dir(cache)?;
@@ -114,10 +106,7 @@ async fn apply(
             _ = interrupt.recv() => bail!("Download cancelled"),
             _ = hangup.recv() => bail!("Terminal disconnected"),
         };
-        switch::Candidate::Upgrade {
-            path: &download,
-            sources,
-        }
+        switch::Candidate::Upgrade(&download)
     } else {
         switch::Candidate::Backup
     };

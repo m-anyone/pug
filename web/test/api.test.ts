@@ -25,8 +25,7 @@ test('only an unauthenticated session returns null', async (t) => {
 test('update errors retain server details', async (t) => {
   const failures = [
     [404, '当前仓库还没有公开的正式版本'],
-    [409, '版本不兼容. 请用 sudo pug update <版本号> 升级到兼容的中间版本.'],
-    [502, '目标版本的升级兼容名单缺失或无效'],
+    [502, '检查更新失败, 请检查网络或代理设置'],
   ] as const;
   const fetch = t.mock.method(globalThis, 'fetch');
   for (const [status, error] of failures) {

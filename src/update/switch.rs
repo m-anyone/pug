@@ -5,14 +5,16 @@ use std::{
     io,
     os::unix::fs::MetadataExt,
     path::Path,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::{process::Command, time::timeout};
 
 pub(super) enum Candidate<'a> {
-    Upgrade { path: &'a Path, sources: &'a str },
+    Upgrade(&'a Path),
     Backup,
 }
 
@@ -63,6 +65,25 @@ pub(super) fn previous(backup: &Path) -> Result<String> {
     Ok(record.version)
 }
 
+// Run the staged copy on the installation mount before switching. The
+// download cache may be mounted noexec.
+async fn verify_candidate(path: &Path, target: &str) -> Result<()> {
+    let output = timeout(
+        Duration::from_secs(10),
+        Command::new(path)
+            .arg("--version")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("Candidate version check timed out")??;
+    ensure!(
+        output.status.success() && output.stdout == format!("pug {target}\n").as_bytes(),
+        "Candidate failed the version check for Pug {target}"
+    );
+    Ok(())
+}
+
 pub(super) async fn activate(
     root: &Path,
     candidate: Candidate<'_>,
@@ -84,11 +105,9 @@ pub(super) async fn activate(
     // Stage a private copy on the program filesystem. /var/cache may be on
     // another mount and the final rename must stay atomic.
     match candidate {
-        Candidate::Upgrade { path, sources } => {
+        Candidate::Upgrade(path) => {
             fs::copy(path, &next)?;
-            // Execute the verified copy on the installation mount before replacing
-            // the live program. The download cache may be mounted noexec.
-            super::compatibility::verify_candidate(&next, current, target, sources).await?;
+            verify_candidate(&next, target).await?;
         }
         Candidate::Backup => {
             fs::copy(backup.join("pug"), &next)?;

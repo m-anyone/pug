@@ -9,7 +9,6 @@ fn main() {
         "GITHUB_REPOSITORY",
         "GITHUB_REF",
         "PUG_VERSION",
-        "PUG_UPGRADE_FROM",
     ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -21,8 +20,6 @@ fn main() {
         && !version.is_empty()
         && env("GITHUB_REF") == format!("refs/tags/{version}")
     {
-        // The first release has an explicitly empty history.
-        std::env::var("PUG_UPGRADE_FROM").expect("Missing Pug release history");
         println!("cargo:rustc-cfg=pug_release");
     }
     // Development can use the separate Vite server. A release always ships its UI.

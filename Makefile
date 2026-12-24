@@ -37,14 +37,13 @@ dev-server test-linux:
 
 test: test-web
 	python3 -B scripts/dev_test.py
-	python3 -B scripts/release_test.py
 	cargo test --locked
 
 test-web: web/node_modules/.package-lock.json
 	@$(NODE) && npm --prefix web test
 
 test-restore:
-	cargo test --locked -- restore backup:: audit:: http::tests::logs:: auth::session:: auth::tests::cli_reset cli::install:: tasks::tests::history:: tasks::tests::worker:: tasks::worker:: tasks::units:: reboot:: cli::lock:: update::
+	cargo test --locked -- restore backup:: audit:: http::tests::logs:: http::updates:: auth::session:: auth::tests::cli_reset cli::install:: tasks::tests::history:: tasks::tests::worker:: tasks::worker:: tasks::units:: reboot:: cli::args:: cli::lock:: update::
 
 build-web: web/node_modules/.package-lock.json
 	@$(NODE) && npm --prefix web run build
