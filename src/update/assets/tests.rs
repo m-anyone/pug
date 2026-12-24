@@ -1,20 +1,22 @@
 use super::*;
-use crate::update::Release;
+use crate::update::release::Release;
 use serde_json::json;
 
 #[test]
 fn github_release_selects_the_exact_architecture_and_keeps_the_web_response_stable() {
     let release: Release = serde_json::from_value(json!({
         "tag_name": "1.2.3",
+        "prerelease": false,
+        "draft": false,
         "published_at": "2026-01-01T00:00:00Z",
-        "body": "Notes",
+        "body": "<!-- pug-upgrade-from:1.2.2 -->\r\n\r\nNotes",
         "assets": [
             {"name": "pug-linux-arm64", "size": 123, "digest": format!("sha256:{}", "ab".repeat(32))},
             {"name": "pug-linux-amd64", "size": 456, "digest": format!("sha256:{}", "cd".repeat(32))},
             {"name": "pug-linux-amd64.old", "size": 1, "digest": null}
         ]
     })).unwrap();
-    let update = release.into_update("1.2.2").unwrap();
+    let update = release.into_update("1.2.2", None).unwrap();
     let arm = select(&update.assets, "aarch64").unwrap();
     let amd = select(&update.assets, "x86_64").unwrap();
     assert_eq!(

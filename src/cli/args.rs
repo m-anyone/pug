@@ -74,9 +74,14 @@ pub enum Command {
     /// Check GitHub Releases for updates
     #[command(hide = !crate::update::ENABLED)]
     CheckUpdate,
-    /// Verify and install the latest GitHub release
+    /// Verify and install a compatible GitHub release
     #[command(hide = !crate::update::ENABLED)]
-    Update,
+    Update {
+        /// Intermediate version in x.y.z format (default: latest release)
+        version: Option<String>,
+    },
+    #[command(hide = true)]
+    CheckUpgradeFrom { version: String },
     /// Restore the previous executable
     Rollback,
 }
@@ -99,6 +104,12 @@ mod tests {
         assert!(Cli::try_parse_from(["pug", "install", "--base-path", "/../"]).is_err());
         assert!(Cli::try_parse_from(["pug", "logs", "-f", "-n", "10"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "config", "check"]).is_ok());
+        assert!(Cli::try_parse_from(["pug", "update"]).is_ok());
+        assert!(matches!(
+            Cli::try_parse_from(["pug", "update", "1.0.30"]).unwrap().command,
+            Command::Update { version: Some(tag) } if tag == "1.0.30"
+        ));
+        assert!(Cli::try_parse_from(["pug", "check-upgrade-from", "1.0.1"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "scheduled-reboot"]).is_err());
         assert!(Cli::try_parse_from(["pug", "task-worker", "17"]).is_ok());
         assert!(Cli::try_parse_from(["pug", "task-worker", "0"]).is_err());

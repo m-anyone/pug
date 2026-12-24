@@ -45,11 +45,11 @@ pub async fn run() -> Result<()> {
         return Ok(());
     }
     let command = Cli::parse().command;
-    if matches!(command, Command::CheckUpdate | Command::Update) {
+    if matches!(command, Command::CheckUpdate | Command::Update { .. }) {
         update::require_enabled()?;
     }
     match command {
-        Command::Logs { .. } | Command::Status => {}
+        Command::Logs { .. } | Command::Status | Command::CheckUpgradeFrom { .. } => {}
         #[cfg(debug_assertions)]
         Command::Preview { .. } => {}
         _ => require_root()?,
@@ -65,7 +65,7 @@ pub async fn run() -> Result<()> {
         | Command::Username
         | Command::ResetUsername
         | Command::ResetPassword
-        | Command::Update
+        | Command::Update { .. }
         | Command::Rollback => Some(lock::maintenance()?),
         _ => None,
     };
@@ -165,11 +165,12 @@ async fn execute(command: &Command) -> Result<Option<String>> {
                 notes
             );
         }
-        Command::Update | Command::Rollback => {
+        Command::CheckUpgradeFrom { version } => update::check_upgrade_from(version)?,
+        Command::Update { .. } | Command::Rollback => {
             install::check_root(Path::new(ROOT))?;
             let cfg = config()?;
-            return if matches!(command, Command::Update) {
-                update::install(&cfg.proxy.client()?, &cfg.http).await
+            return if let Command::Update { version } = command {
+                update::install(&cfg.proxy.client()?, &cfg.http, version.as_deref()).await
             } else {
                 update::rollback(&cfg.http).await
             };

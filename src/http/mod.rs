@@ -11,6 +11,7 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod updates;
 
 use std::{convert::Infallible, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -121,7 +122,7 @@ fn router_with_network(
         .route("/reboot/history", get(reboot::history))
         .route("/system", get(settings::get).put(settings::save))
         .route("/version", get(version))
-        .route("/update", get(check_update))
+        .route("/update", get(updates::check))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "接口不存在") })
         .layer(DefaultBodyLimit::max(8192))
         .merge(tasks::routes());
@@ -181,29 +182,6 @@ pub async fn serve(config: Config, db: Accounts) -> anyhow::Result<()> {
 
 async fn version() -> Json<Value> {
     Json(json!({"version":VERSION, "updatesEnabled":update::ENABLED}))
-}
-
-async fn check_update(
-    _: Session,
-    State(state): State<App>,
-) -> Result<Json<update::Update>, ApiError> {
-    if !update::ENABLED {
-        return Err(ApiError(StatusCode::FORBIDDEN, "开发版已停用在线更新"));
-    }
-    update::check(&state.client)
-        .await
-        .map(Json)
-        .map_err(|error| {
-            tracing::warn!(%error,"Update check failed");
-            if error.is::<update::NoRelease>() {
-                ApiError(StatusCode::NOT_FOUND, "当前仓库还没有公开的正式版本")
-            } else {
-                ApiError(
-                    StatusCode::BAD_GATEWAY,
-                    "检查更新失败, 请检查网络或代理设置",
-                )
-            }
-        })
 }
 
 async fn traffic(

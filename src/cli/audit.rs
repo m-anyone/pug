@@ -27,8 +27,8 @@ fn event(command: &Command, result: &Result<Option<String>>) -> Option<Event> {
         Command::Start => (System, "启动 Pug 服务"),
         Command::Stop => (System, "停止 Pug 服务"),
         Command::Restart => (System, "重启 Pug 服务"),
-        Command::Update | Command::Rollback if matches!(result, Ok(None)) => return None,
-        Command::Update => (System, "更新 Pug"),
+        Command::Update { .. } | Command::Rollback if matches!(result, Ok(None)) => return None,
+        Command::Update { .. } => (System, "更新 Pug"),
         Command::Rollback => (System, "回滚 Pug"),
         _ => return None,
     };
@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn record_completed_switches_and_failures_only() {
-        for command in [Command::Update, Command::Rollback] {
+        for command in [Command::Update { version: None }, Command::Rollback] {
             assert!(event(&command, &Ok(None)).is_none());
             let switched = event(&command, &Ok(Some("1.2.3".into()))).unwrap();
             assert!(switched.detail.contains("1.2.3"));
