@@ -43,7 +43,7 @@ sudo pug stop &&
 
 ## 在目标机恢复
 
-准备好 systemd, 系统 D-Bus 和 CA 证书. 选择与备份版本相同或更新的 [Linux 程序](https://github.com/mebtte/pug/releases), 根据目标机架构选择 `pug-linux-amd64` 或 `pug-linux-arm64`, 在备份文件旁命名为 `pug`.
+准备好 systemd, 系统 D-Bus 和 CA 证书. 选择与备份版本相同或兼容该版本的 [Linux 程序](https://github.com/mebtte/pug/releases), 根据目标机架构选择 `pug-linux-amd64` 或 `pug-linux-arm64`, 在备份文件旁命名为 `pug`. 每个正式版只支持从此前最近 30 个正式版直接升级. 较早的备份请先用原版本恢复, 再按[在线更新](release.md#在线更新)分步升级.
 
 在空的目标目录还原可信的备份. 使用 root 解包, 保留属主及权限. 数据盘可以直接挂载到 `/opt/pug`.
 
@@ -75,7 +75,7 @@ sudo pug status
 
 ## 恢复演练
 
-每次功能变更运行 `make test-restore`. 该命令使用临时目录验证恢复, 涵盖配置, 账号, 会话, 任务增删查改, 运行历史分库, 日志保留期和主机隔离, 重启计划和安装回滚. `make test` 同样运行这些用例.
+每次功能变更运行 `make test-restore`. 该命令使用临时目录验证恢复, 涵盖配置, 账号, 会话, 任务增删查改, 运行历史分库, 日志保留期和主机隔离, 重启计划和安装回滚. 升级用例核对第 30 和第 31 个来源版本的处理结果, 并验证候选程序校验失败后仍可使用原程序和回滚备份. `make test` 同样运行这些用例.
 
 涉及安装, 迁移或系统调度时, 在全新的一次性 Linux 虚拟机内运行以下命令. 准备好带 sqlite3 模块的 Python 3.9+, tar, sha256sum, systemd, D-Bus, CA 证书和目标架构的 Pug 程序.
 
