@@ -27,6 +27,7 @@ pub struct Interface {
 pub struct Overview {
     interfaces: Vec<Interface>,
     dns: Vec<String>,
+    timezone: String,
 }
 
 pub(super) fn kind(path: &Path) -> &'static str {
@@ -152,6 +153,8 @@ impl Sampler {
         self.latest = Overview {
             interfaces,
             dns: routes::nameservers(),
+            // Wi-Fi history and reconnect times share the current host zone.
+            timezone: crate::system::local_timezone(),
         };
         Ok(self.latest.clone())
     }

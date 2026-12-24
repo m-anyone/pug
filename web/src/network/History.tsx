@@ -9,9 +9,8 @@ import styles from './network.module.css';
 import table from './history.module.css';
 
 const events = { connected: '已连接', disconnected: '已断开', failed: '连接失败' };
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export function History({ names }: { names: string[] }) {
+export function History({ names, timezone }: { names: string[]; timezone: string }) {
   const [opened, setOpened] = useState(false);
   const [name, select] = useState('');
   const [page, setPage] = useState(1);
@@ -33,7 +32,7 @@ export function History({ names }: { names: string[] }) {
         title={<strong>Wi-Fi 连接记录</strong>} closeButtonProps={{ 'aria-label': '关闭' }}
         classNames={{ body: table.body }}>
         <Group justify="space-between" gap="sm">
-          <span className={styles.meta}>最近 30 天 · 本地时间 ({zone})</span>
+          <span className={styles.meta}>最近 30 天</span>
           <Select aria-label="按网卡筛选" placeholder="全部网卡" w={168} maw="100%" clearable
             clearButtonProps={{ 'aria-label': '查看全部网卡', 'aria-hidden': false, tabIndex: 0 }} data={choices}
             value={name || null} onChange={value => { select(value || ''); setPage(1); }} />
@@ -47,7 +46,7 @@ export function History({ names }: { names: string[] }) {
               <thead><tr><th>时间</th><th>网卡</th><th>网络名称</th><th>事件</th><th>原因</th></tr></thead>
               <tbody>{data.items.map(item => (
                 <tr key={item.id}>
-                  <td data-label="时间">{localTime(item.time, zone)}</td>
+                  <td data-label="时间">{localTime(item.time, timezone)}</td>
                   <td data-label="网卡">{item.name}</td>
                   <td data-label="网络名称"><bdi>{item.ssid || '—'}</bdi></td>
                   <td data-label="事件"><span data-event={item.event}>{events[item.event]}</span></td>

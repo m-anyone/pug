@@ -99,6 +99,7 @@ async fn restore_simulated_wifi_keeps_local_profiles_policy_and_history_isolated
     // Only mutations appear in the panel's log. Resolve a forgotten
     // profile's original SSID while credentials and opaque IDs stay private.
     let audit = read(&app, cookie, "/api/logs?category=network").await?;
+    assert_eq!(info["timezone"], audit["timezone"]);
     let logs = &audit["records"];
     assert_eq!(audit["total"], 6);
     assert!(rows(logs).all(|row| row["actor"] == username && row["ip"] == "127.0.0.1"));

@@ -23,6 +23,7 @@ async fn restore_network_reads_the_target_host_and_protects_operations() -> Resu
         let data: Value = serde_json::from_slice(&bytes)?;
         match path {
             "/api/network" => {
+                assert_eq!(data["timezone"], system::local_timezone());
                 assert!(data["dns"].is_array());
                 assert!(
                     data["interfaces"]

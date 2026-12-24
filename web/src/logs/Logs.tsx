@@ -56,9 +56,7 @@ export default function Logs() {
             <Tabs.Tab value="events" leftSection={<ScrollText size={16} />}>操作和事件</Tabs.Tab>
             <Tabs.Tab value="power" leftSection={<History size={16} />}>开关机记录</Tabs.Tab>
           </Tabs.List>
-          <span className={styles.muted}>
-            {power ? '最近 30 个事件' : '保留 90 天'}{current.data && ` · 主机时区 ${current.data.timezone}`}
-          </span>
+          <span className={styles.muted}>{power ? '最近 30 个事件' : '保留 90 天'}</span>
         </Group>
         <Tabs.Panel value="events" className={styles.events}>
           <LogFilters filters={filters} change={change} />

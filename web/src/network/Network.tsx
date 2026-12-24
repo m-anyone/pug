@@ -32,8 +32,8 @@ export default function Network() {
         {info.error && <Failure error={info.error} retry={info.refetch} />}
         {info.data && <Interfaces data={info.data} />}
         {info.data && (wifi.length > 0
-          ? <Wifi names={wifi} offline={info.isError || info.isPaused} />
-          : <History names={wifi} />)}
+          ? <Wifi names={wifi} timezone={info.data.timezone} offline={info.isError || info.isPaused} />
+          : <History names={wifi} timezone={info.data.timezone} />)}
       </div>
     </>
   );

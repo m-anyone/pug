@@ -17,11 +17,11 @@ import wifi from './wifi.module.css';
 
 const backends = { networkManager: 'NetworkManager', netplan: 'Netplan', unavailable: '' };
 
-function Controls({ device, names, choose, offline }: {
+type WifiProps = { names: string[]; timezone: string; offline: boolean };
+
+function Controls({ device, names, choose, timezone, offline }: WifiProps & {
   device: Device;
-  names: string[];
   choose: (name: string) => void;
-  offline: boolean;
 }) {
   const client = useQueryClient();
   const [list, setList] = useState<ListView | null>(null);
@@ -124,15 +124,15 @@ function Controls({ device, names, choose, offline }: {
         </div>
       )}
       {!unavailable && (
-        <ReconnectSettings value={device.reconnect} disabled={locked} saving={pending === 'reconnect'}
-          submit={submit} />
+        <ReconnectSettings value={device.reconnect} timezone={timezone} disabled={locked}
+          saving={pending === 'reconnect'} submit={submit} />
       )}
       <div className={wifi.networks}>
         {!unavailable && (
           <Networks key={String(enabled)} device={device} disabled={locked} pending={!!pending}
             view={dialog ? null : list} open={openList} error={error} ask={ask} submit={submit} />
         )}
-        <History names={names} />
+        <History names={names} timezone={timezone} />
       </div>
       {dialog && <WifiDialog device={device} target={dialog} submit={submit} close={() => ask(null)}
         pending={!!pending} disabled={locked} error={error} />}
@@ -140,7 +140,7 @@ function Controls({ device, names, choose, offline }: {
   );
 }
 
-export function Wifi({ names, offline }: { names: string[]; offline: boolean }) {
+export function Wifi({ names, timezone, offline }: WifiProps) {
   const [selected, choose] = useState('');
   const query = useQuery({
     queryKey: ['network', 'wifi', names],
@@ -159,8 +159,9 @@ export function Wifi({ names, offline }: { names: string[]; offline: boolean }) 
       {device ? (
         // Remount the dialog and scan results when switching between real and simulated radios.
         <Controls key={[device.name, device.backend, import.meta.env.DEV && !!device.simulated].join(':')} device={device}
-          names={devices.map(d => d.name)} choose={choose} offline={offline || query.isError || query.isPaused} />
-      ) : <History names={names} />}
+          names={devices.map(d => d.name)} choose={choose} timezone={timezone}
+          offline={offline || query.isError || query.isPaused} />
+      ) : <History names={names} timezone={timezone} />}
     </section>
   );
 }

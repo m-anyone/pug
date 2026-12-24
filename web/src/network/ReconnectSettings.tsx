@@ -7,8 +7,9 @@ import styles from './wifi.module.css';
 
 type Draft = { enabled: boolean; minutes: number | string };
 
-export function ReconnectSettings({ value, disabled, saving, submit }: {
+export function ReconnectSettings({ value, timezone, disabled, saving, submit }: {
   value: Reconnect;
+  timezone: string;
   disabled: boolean;
   saving: boolean;
   submit: (command: Command) => Promise<boolean>;
@@ -16,7 +17,6 @@ export function ReconnectSettings({ value, disabled, saving, submit }: {
   const [draft, setDraft] = useState<Draft | null>(null);
   const { enabled, minutes } = draft ?? value;
   const changed = enabled !== value.enabled || minutes !== value.minutes;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   function change(next: Draft) {
     setDraft(next.enabled === value.enabled && next.minutes === value.minutes ? null : next);
@@ -52,8 +52,8 @@ export function ReconnectSettings({ value, disabled, saving, submit }: {
       </p>
       {value.enabled && (
         <div className={styles.checks}>
-          {value.lastCheck && <span>上次检查 {localTime(value.lastCheck, zone)}</span>}
-          {value.lastAttempt && <span>上次重连 {localTime(value.lastAttempt, zone)}</span>}
+          {value.lastCheck && <span>上次检查 {localTime(value.lastCheck, timezone)}</span>}
+          {value.lastAttempt && <span>上次重连 {localTime(value.lastAttempt, timezone)}</span>}
           {value.result && <span>{value.result}</span>}
         </div>
       )}

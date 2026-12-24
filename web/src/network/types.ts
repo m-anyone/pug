@@ -11,6 +11,7 @@ export type NetworkInterface = {
 };
 
 export type NetworkInfo = {
+  timezone: string;
   interfaces: NetworkInterface[];
   dns: string[];
 };
