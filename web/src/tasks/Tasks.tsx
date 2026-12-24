@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Box, Button, Group, Menu, Stack } from '@mantine/core';
-import { Archive, ChevronDown, List, Plus, Power, SquareTerminal } from 'lucide-react';
+import { Archive, ChevronDown, List, Power, SquareTerminal } from 'lucide-react';
 import { request } from '../api/client';
 import { Failure, Pending } from '../shared/Feedback';
 import shared from '../shared/shared.module.css';
@@ -30,8 +30,7 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
           {(!draft || taskId) && (
             <Menu position="bottom-end" width={168} shadow="md">
               <Menu.Target>
-                <Button leftSection={<Plus size={16} />} rightSection={<ChevronDown size={14} />}
-                  disabled={load.isPending}>新建任务</Button>
+                <Button rightSection={<ChevronDown size={16} />} disabled={load.isPending}>新建任务</Button>
               </Menu.Target>
               <Menu.Dropdown>
                 <Menu.Item leftSection={<Archive size={16} />} onClick={() => go('backup')}>{presetNames.backup}</Menu.Item>
