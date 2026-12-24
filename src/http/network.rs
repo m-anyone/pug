@@ -53,7 +53,12 @@ pub async fn scan(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Policy {
-    Reconnect { enabled: bool, minutes: u8 },
+    Reconnect {
+        enabled: bool,
+        minutes: u8,
+    },
+    #[cfg(debug_assertions)]
+    DropLink,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +84,8 @@ pub async fn change(
     // history update running to completion even if the client disconnects.
     tokio::spawn(async move {
         match input.command {
+            #[cfg(debug_assertions)]
+            Command::Policy(Policy::DropLink) => app.network.drop_link(&input.name).await,
             Command::Control(action) => app.network.change(&input.name, &action).await,
             Command::Policy(Policy::Reconnect { enabled, minutes }) => {
                 app.network.configure(&input.name, enabled, minutes).await

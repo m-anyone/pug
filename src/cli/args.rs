@@ -28,6 +28,14 @@ pub enum Command {
         #[arg(long)]
         purge: bool,
     },
+    /// Start the local macOS development API
+    #[cfg(debug_assertions)]
+    #[command(hide = true)]
+    Preview {
+        /// Use isolated simulated wireless adapters
+        #[arg(long)]
+        wifi: bool,
+    },
     /// Run in the foreground
     Serve,
     #[command(hide = true)]

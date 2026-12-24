@@ -151,3 +151,32 @@ impl Sampler {
         Ok(self.latest.clone())
     }
 }
+
+#[cfg(debug_assertions)]
+impl Overview {
+    // Preserve the host's wired and virtual interfaces. Use documentation addresses for the radios.
+    pub(super) fn with_radios(mut self, radios: impl Iterator<Item = super::Wifi>) -> Self {
+        self.interfaces.retain(|card| card.kind != "wifi");
+        for (index, wifi) in radios.enumerate() {
+            self.interfaces.retain(|card| card.name != wifi.name);
+            let connected = wifi.current.is_some();
+            let last = 10 + index;
+            self.interfaces.push(Interface {
+                name: wifi.name,
+                kind: "wifi",
+                connected,
+                addresses: if connected {
+                    vec![format!("192.0.2.{last}/24")]
+                } else {
+                    vec![]
+                },
+                mac: format!("02:00:00:00:00:{last:02x}"),
+                speed: wifi.current.and_then(|point| point.rate).map(u64::from),
+                rx_rate: if connected { 125_000 } else { 0 },
+                tx_rate: if connected { 24_000 } else { 0 },
+                gateways: vec![],
+            });
+        }
+        self
+    }
+}

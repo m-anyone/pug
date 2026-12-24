@@ -1,5 +1,7 @@
 mod account;
 mod network;
+#[cfg(debug_assertions)]
+pub(crate) mod preview;
 mod reboot;
 mod security;
 mod session;
@@ -76,10 +78,23 @@ fn router_with_reboot<F>(
 where
     F: Future<Output = anyhow::Result<()>> + Send + 'static,
 {
+    let network = crate::network::Network::new(db.pool());
+    router_with_network(config, db, reboot_now, network)
+}
+
+fn router_with_network<F>(
+    config: &Config,
+    db: Accounts,
+    reboot_now: fn() -> F,
+    network: crate::network::Network,
+) -> anyhow::Result<Router>
+where
+    F: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
     let base = &config.http.base_path;
     let state = Arc::new(Services {
         tasks: crate::tasks::Tasks::new(db.pool(), &config.tasks),
-        network: crate::network::Network::new(db.pool()),
+        network,
         db,
         base_path: base.clone(),
         cookie_name: session::cookie_name(base.as_str()),

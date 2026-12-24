@@ -53,6 +53,9 @@ pub struct Device {
     #[serde(flatten)]
     pub wifi: Wifi,
     pub reconnect: Reconnect,
+    #[cfg(debug_assertions)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub simulated: bool,
 }
 
 // Keep secrets out of response types, Debug output and the local database.

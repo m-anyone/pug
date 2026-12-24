@@ -26,6 +26,16 @@ Host pug-dev
 
 先用 `ssh pug-dev` 核对主机指纹, 配置公钥登录并测试连接. 每条涉及虚拟机的命令都支持通过 `VM` 指定其他 SSH 目标, 例如 `make dev VM=ubuntu@192.168.64.2`.
 
+## 在 Mac 上模拟 Wi-Fi
+
+安装好本机 Rust 和 Node.js 24 后, 在项目根目录运行 `make dev-wifi`, 打开 [网络页面](http://localhost:19527/network). 本地预览用普通用户运行, Vite 和调试版 API 分别监听 `127.0.0.1:19527` 和 `127.0.0.1:19528`. 首次启动的登录凭据保存在 `.dev/preview-data/initial-login.json`.
+
+- `sim0` 模拟 NetworkManager, 初始连接 `Pug-Studio`, 全局 Wi-Fi 开关控制两张模拟网卡.
+- `sim1` 模拟 Netplan, 初始空闲, 可单独开关. 点击"附近的网络"后试连 `Pug-Lab` (WPA3) 或 `Pug-Guest` (开放网络). 模拟加密网络统一使用 `pug-wifi`.
+- 测试重连时, 在已连接的网卡上开启"Pug 断线自动重连", 选择 1 分钟并保存, 点击"模拟掉线". 保持服务运行, 在下一次检查后查看连接记录. 点击"断开连接"会暂停自动重连, 手动连接成功后恢复.
+
+模拟网卡、已保存网络、重连策略和连接记录保存在本机 `.dev/preview-data/wifi-sim.db`. 重新执行 `make dev-wifi` 会恢复上次状态. 使用 Ctrl+C 停止, 再运行 `make dev-local` 可切回普通 Mac 预览, 两种模式共用预览账号和登录会话. 真实无线设备、系统设置和任务执行通过下方 Ubuntu 环境联调.
+
 ## 第一次启动
 
 在 Mac 上进入项目根目录, 执行以下命令.

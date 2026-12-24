@@ -3,14 +3,36 @@ use super::{AccessPoint, Action, Backend, Wifi, interfaces, model::valid_ssid};
 pub(super) type Outcome<T> = Result<T, &'static str>;
 const UNSUPPORTED: &str = "当前系统未提供可用的 Wi-Fi 管理服务";
 
-pub(super) struct Host;
+#[derive(Clone, Default)]
+pub(super) enum Host {
+    #[default]
+    System,
+    #[cfg(debug_assertions)]
+    Simulated(super::simulation::Simulation),
+}
 
 impl Host {
     pub fn names(&self) -> Vec<String> {
+        #[cfg(debug_assertions)]
+        if let Self::Simulated(sim) = self {
+            return sim.names();
+        }
         interfaces::wireless()
     }
 
+    pub fn link(&self, name: &str) -> Option<interfaces::Link> {
+        #[cfg(debug_assertions)]
+        if let Self::Simulated(_) = self {
+            return None;
+        }
+        interfaces::link(name)
+    }
+
     pub async fn status(&self, name: &str) -> Wifi {
+        #[cfg(debug_assertions)]
+        if let Self::Simulated(sim) = self {
+            return sim.status(name);
+        }
         let read = async {
             #[cfg(target_os = "linux")]
             {
@@ -37,6 +59,10 @@ impl Host {
     }
 
     pub async fn scan(&self, wifi: &Wifi) -> Outcome<Vec<AccessPoint>> {
+        #[cfg(debug_assertions)]
+        if let Self::Simulated(sim) = self {
+            return Ok(sim.scan());
+        }
         match wifi.backend {
             #[cfg(target_os = "linux")]
             Backend::NetworkManager => super::nm::scan(&wifi.name).await,
@@ -47,6 +73,11 @@ impl Host {
     }
 
     pub async fn change(&self, wifi: &Wifi, action: &Action) -> Outcome<()> {
+        #[cfg(debug_assertions)]
+        if let Self::Simulated(sim) = self {
+            return sim.change(&wifi.name, action).await;
+        }
+        let _guard = crate::cli::lock::maintenance().map_err(|_| "主机正在维护, 请稍后重试")?;
         #[cfg(not(target_os = "linux"))]
         let _ = action;
         match wifi.backend {

@@ -46,8 +46,11 @@ pub async fn run() -> Result<()> {
     if matches!(command, Command::CheckUpdate | Command::Update) {
         update::require_enabled()?;
     }
-    if !matches!(command, Command::Logs { .. } | Command::Status) {
-        require_root()?;
+    match command {
+        Command::Logs { .. } | Command::Status => {}
+        #[cfg(debug_assertions)]
+        Command::Preview { .. } => {}
+        _ => require_root()?,
     }
     match command {
         Command::Install {
@@ -67,6 +70,8 @@ pub async fn run() -> Result<()> {
             let history = install::local::worker_history()?;
             crate::tasks::run_worker(&history, run_id).await?;
         }
+        #[cfg(debug_assertions)]
+        Command::Preview { wifi } => http::preview::run(wifi).await?,
         Command::Serve => {
             let _service = lock::service()?;
             install::check_root(Path::new(ROOT))?;

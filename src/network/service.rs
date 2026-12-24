@@ -4,7 +4,7 @@ use super::{
     AccessPoint, Action, Backend, Device, Overview, Wifi,
     backend::{Host, Outcome, strongest},
     history,
-    interfaces::{self, Sampler},
+    interfaces::Sampler,
     monitor::{Observation, State, event},
 };
 use sqlx::SqlitePool;
@@ -22,6 +22,7 @@ struct Observers {
 #[derive(Clone)]
 pub struct Network {
     pool: SqlitePool,
+    host: Host,
     sampler: Arc<std::sync::Mutex<Sampler>>,
     // The two backends have global resources (radio switch and Netplan
     // generation). Serialize mutations and their before/after observations.
@@ -36,29 +37,51 @@ impl Network {
     pub fn new(pool: &SqlitePool) -> Self {
         Self {
             pool: pool.clone(),
+            host: Host::System,
             sampler: Default::default(),
             observers: Default::default(),
         }
     }
 
+    #[cfg(debug_assertions)]
+    pub async fn simulated(path: &std::path::Path) -> anyhow::Result<Self> {
+        let (pool, sim) = super::simulation::Simulation::open(path).await?;
+        Ok(Self {
+            host: Host::Simulated(sim),
+            ..Self::new(&pool)
+        })
+    }
+
     pub async fn overview(&self) -> anyhow::Result<Overview> {
         let sampler = self.sampler.clone();
-        tokio::task::spawn_blocking(move || sampler.lock().unwrap().sample()).await?
+        let overview =
+            tokio::task::spawn_blocking(move || sampler.lock().unwrap().sample()).await??;
+        #[cfg(debug_assertions)]
+        if let Host::Simulated(sim) = &self.host {
+            return Ok(overview.with_radios(sim.names().iter().map(|name| sim.status(name))));
+        }
+        Ok(overview)
     }
 
     pub async fn devices(&self) -> anyhow::Result<Vec<Device>> {
         let mut result = vec![];
         // Bound concurrent helper processes on hosts with multiple radios.
-        for names in Host.names().chunks(4) {
+        for names in self.host.names().chunks(4) {
             let mut pending = tokio::task::JoinSet::new();
             for name in names {
                 let name = name.clone();
-                pending.spawn(async move { Host.status(&name).await });
+                let host = self.host.clone();
+                pending.spawn(async move { host.status(&name).await });
             }
             while let Some(status) = pending.join_next().await {
                 let wifi = status?;
                 let reconnect = history::load(&self.pool, &wifi.name).await?.policy;
-                result.push(Device { wifi, reconnect });
+                result.push(Device {
+                    wifi,
+                    reconnect,
+                    #[cfg(debug_assertions)]
+                    simulated: matches!(self.host, Host::Simulated(_)),
+                });
             }
         }
         result.sort_by(|a, b| a.wifi.name.cmp(&b.wifi.name));
@@ -70,10 +93,10 @@ impl Network {
     }
 
     async fn selected(&self, name: &str) -> Outcome<Wifi> {
-        if !Host.names().iter().any(|n| n == name) {
+        if !self.host.names().iter().any(|n| n == name) {
             return Err("请重新选择无线网卡");
         }
-        let wifi = Host.status(name).await;
+        let wifi = self.host.status(name).await;
         if wifi.issue.is_some() {
             return Err("无线网卡管理服务暂不可用, 请刷新后重试");
         }
@@ -89,7 +112,7 @@ impl Network {
         if !wifi.enabled || wifi.blocked {
             return Err("请先开启 Wi-Fi");
         }
-        timeout(Duration::from_secs(30), Host.scan(&wifi))
+        timeout(Duration::from_secs(30), self.host.scan(&wifi))
             .await
             .map_err(|_| "扫描超时, 请重试")?
             .map(strongest)
@@ -126,8 +149,8 @@ impl Network {
         {
             // NetworkManager's global switch can also soft-block radios owned
             // by networkd. Record which of those devices actually turned off.
-            for other in Host.names().into_iter().filter(|n| n != name) {
-                let card = Host.status(&other).await;
+            for other in self.host.names().into_iter().filter(|n| n != name) {
+                let card = self.host.status(&other).await;
                 if card.backend == Backend::NetworkManager
                     || (card.backend == Backend::Netplan && card.enabled)
                 {
@@ -141,7 +164,7 @@ impl Network {
             let state = self.observe(card, observer).await.map_err(|_| STORAGE)?;
             tracked.push(state);
         }
-        let result = execute(&devices[0], action).await;
+        let result = self.execute(&devices[0], action).await;
         for (card, state) in devices.iter().zip(tracked) {
             let observer = observers.cards.get_mut(&card.name).unwrap();
             self.record(observer, state, card, action, result, false)
@@ -155,7 +178,7 @@ impl Network {
         let mut state = history::load(&self.pool, &wifi.name).await?;
         let before = state.clone();
         state.observe(wifi);
-        let events = observer.update(wifi, interfaces::link(&wifi.name), now(), None);
+        let events = observer.update(wifi, self.host.link(&wifi.name), now(), None);
         if state != before || !events.is_empty() {
             history::save(&self.pool, &wifi.name, &state, &events).await?;
         }
@@ -172,7 +195,7 @@ impl Network {
         automatic: bool,
     ) -> anyhow::Result<()> {
         let name = &before.name;
-        let after = Host.status(name).await;
+        let after = self.host.status(name).await;
         let at = now();
         let reason = match action {
             _ if automatic => "Pug 自动重连",
@@ -187,7 +210,7 @@ impl Network {
         let mut events = vec![];
         if after.issue.is_none() {
             state.observe(&after);
-            events = observer.update(&after, interfaces::link(name), at, Some(reason));
+            events = observer.update(&after, self.host.link(name), at, Some(reason));
         }
         if automatic {
             state.attempted(at, result);
@@ -210,11 +233,30 @@ impl Network {
         }
         history::save(&self.pool, name, &state, &events).await
     }
-}
 
-async fn execute(wifi: &Wifi, action: &Action) -> Outcome<()> {
-    let _guard = crate::cli::lock::maintenance().map_err(|_| "主机正在维护, 请稍后重试")?;
-    timeout(Duration::from_secs(90), Host.change(wifi, action))
-        .await
-        .map_err(|_| "Wi-Fi 操作超时, 请刷新并核对当前状态")?
+    async fn execute(&self, wifi: &Wifi, action: &Action) -> Outcome<()> {
+        timeout(Duration::from_secs(90), self.host.change(wifi, action))
+            .await
+            .map_err(|_| "Wi-Fi 操作超时, 请刷新并核对当前状态")?
+    }
+
+    // Loss of signal is an external event. Manual disconnection would pause the policy.
+    #[cfg(debug_assertions)]
+    pub async fn drop_link(&self, name: &str) -> Outcome<()> {
+        let Host::Simulated(sim) = &self.host else {
+            return Err("请先开启 Wi-Fi 模拟模式");
+        };
+        let mut observers = timeout(Duration::from_secs(3), self.observers.lock())
+            .await
+            .map_err(|_| BUSY)?;
+        observers.generation = observers.generation.wrapping_add(1);
+        let wifi = self.selected(name).await?;
+        let observer = observers.cards.entry(name.into()).or_default();
+        let state = self.observe(&wifi, observer).await.map_err(|_| STORAGE)?;
+        sim.drop_link(name).await?;
+        let events = observer.update(&sim.status(name), None, now(), Some("模拟掉线"));
+        history::save(&self.pool, name, &state, &events)
+            .await
+            .map_err(|_| STORAGE)
+    }
 }

@@ -1,5 +1,5 @@
-use super::{Network, execute, now};
-use crate::network::{Action, backend::Host, history, interfaces, monitor::Observation};
+use super::{Network, now};
+use crate::network::{Action, history, monitor::Observation};
 use tokio::time::{self, Duration};
 
 impl Network {
@@ -17,7 +17,7 @@ impl Network {
                 }
                 // Sample the kernel's link counter separately from the user-defined
                 // check interval. Backend reads also catch roaming without carrier loss.
-                let names = Host.names();
+                let names = self.host.names();
                 if let Ok(mut observers) = self.observers.try_lock() {
                     observers.cards.retain(|name, _| names.contains(name));
                 }
@@ -30,7 +30,7 @@ impl Network {
                             && observers
                                 .cards
                                 .get(&name)
-                                .is_some_and(|o| o.link == interfaces::link(&name))
+                                .is_some_and(|o| o.link == self.host.link(&name))
                         {
                             continue;
                         }
@@ -38,7 +38,7 @@ impl Network {
                     };
                     // A slow backend read must leave the controls available.
                     // Discard its snapshot if a user intervened while it ran.
-                    let wifi = Host.status(&name).await;
+                    let wifi = self.host.status(&name).await;
                     let Ok(mut observers) = self.observers.try_lock() else {
                         continue;
                     };
@@ -47,7 +47,7 @@ impl Network {
                     }
                     let observer = observers.cards.entry(name.clone()).or_default();
                     if wifi.issue.is_some() {
-                        observer.link = interfaces::link(&name);
+                        observer.link = self.host.link(&name);
                     } else if let Err(err) = self.check(&wifi, observer).await {
                         tracing::warn!(%err,"Cannot update Wi-Fi monitor");
                     }
@@ -68,10 +68,45 @@ impl Network {
             let action = Action::Activate {
                 id: target.id.clone(),
             };
-            let result = execute(wifi, &action).await;
+            let result = self.execute(wifi, &action).await;
             self.record(observer, state, wifi, &action, result, true)
                 .await?;
         }
         Ok(())
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[tokio::test]
+async fn restore_simulated_drop_reconnects_but_manual_disconnect_stays_paused() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("wifi.db");
+    let service = Network::simulated(&path).await?;
+    service.configure("sim0", true, 1).await.unwrap();
+    service.drop_link("sim0").await.unwrap();
+    drop(service);
+
+    let service = Network::simulated(&path).await?;
+    // Advance the policy deadline without making the test wait for a minute.
+    let due = || async {
+        let mut policy = history::load(&service.pool, "sim0").await?;
+        policy.configure(true, 1, now() - 61);
+        history::save(&service.pool, "sim0", &policy, &[]).await?;
+        let wifi = service.host.status("sim0").await;
+        let mut observers = service.observers.lock().await;
+        let observer = observers.cards.entry("sim0".into()).or_default();
+        service.check(&wifi, observer).await
+    };
+    due().await?;
+    let wifi = service.host.status("sim0").await;
+    assert_eq!(wifi.current.unwrap().ssid, "Pug-Studio");
+    let history = service.history(Some("sim0"), 1).await?;
+    assert_eq!(history.items[0].reason, "Pug 自动重连");
+    assert_eq!(history.items[1].reason, "模拟掉线");
+    service.change("sim0", &Action::Disconnect).await.unwrap();
+    due().await?;
+    assert!(service.host.status("sim0").await.current.is_none());
+    assert!(history::load(&service.pool, "sim0").await?.policy.paused);
+    Ok(())
 }

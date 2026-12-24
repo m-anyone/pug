@@ -9,6 +9,8 @@ mod netplan;
 mod nm;
 mod routes;
 mod service;
+#[cfg(debug_assertions)]
+mod simulation;
 #[cfg(test)]
 mod tests;
 

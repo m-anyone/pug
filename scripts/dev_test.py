@@ -43,6 +43,32 @@ class DevelopmentTests(unittest.TestCase):
             vm.compile_remote(".cache/pug-dev/src.X12345AB", [Path("src/main.rs")], "release")
         run.assert_called_once()
 
+    def test_local_preview_only_enables_wifi_on_request(self):
+        for task, flags in [("dev-local", []), ("dev-wifi", ["--wifi"])]:
+            server, web = Mock(), Mock()
+            server.poll.return_value = web.poll.return_value = None
+            with self.subTest(task=task), patch("sys.argv", ["dev.py", task]), \
+                    patch("dev.check_vm") as check_vm, patch("dev_vm.workspace") as workspace, \
+                    patch("dev_vm.sources", return_value={"file": 1}), patch("dev.subprocess.run") as build, \
+                    patch("dev.subprocess.Popen", side_effect=[server, web]) as start, \
+                    patch("dev.time.sleep", side_effect=[None, KeyboardInterrupt]), self.assertRaises(KeyboardInterrupt):
+                dev.main()
+            check_vm.assert_not_called()
+            workspace.assert_not_called()
+            self.assertEqual(build.call_args.args[0][:3], ["cargo", "build", "--locked"])
+            self.assertEqual(start.call_args_list[0].args[0], ["target/debug/pug", "preview", *flags])
+            self.assertEqual(start.call_args_list[1].args[0], ["node_modules/.bin/vite"])
+            server.terminate.assert_called_once()
+            web.terminate.assert_called_once()
+
+    def test_preview_start_failure_keeps_web_proxy_closed(self):
+        server = Mock()
+        server.returncode = server.poll.return_value = 1
+        with patch("dev_vm.sources", return_value={"file": 1}), patch("dev.subprocess.run"), \
+             patch("dev.subprocess.Popen", return_value=server) as start, patch("dev.time.sleep"):
+            self.assertEqual(dev.watch(True, preview=["--wifi"]), 1)
+        start.assert_called_once_with(["target/debug/pug", "preview", "--wifi"])
+
     def test_reload_replaces_server_only_after_successful_build(self):
         first = Mock()
         first.poll.return_value = None

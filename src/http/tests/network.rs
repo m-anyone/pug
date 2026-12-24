@@ -1,3 +1,6 @@
+#[cfg(debug_assertions)]
+mod simulation;
+
 use super::*;
 
 #[tokio::test]
