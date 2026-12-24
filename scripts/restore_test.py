@@ -1,6 +1,7 @@
 """Exercise the real installer on a clean, disposable Linux systemd VM."""
 
 from contextlib import closing
+import gzip
 import os
 from pathlib import Path
 import socket
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from restore_backup import BackupProbe
 from restore_logs import LogProbe, check_command, check_worker_log
 from restore_reboot import LEGACY, REBOOT, TIMER, UNITS, WANTS, RebootProbe, seed_legacy
 from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
@@ -254,6 +256,11 @@ def run_fixture(binary):
     run(CLI, "restart")
     reboot.check()
     probe.check_local_run(old_run)
+    backup = BackupProbe(probe, CLI, SERVICE)
+    online = gzip.decompress(backup.archive)
+    check_archive(probe, online)
+    assert logs.marker.encode("ascii") not in online
+    check_command(probe, "system", "备份 Pug", count=3)
     run(CLI, "stop")
     check_portable()
     archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
@@ -266,7 +273,9 @@ def run_fixture(binary):
     # must carry the task definition without bringing its files back.
     assert ARTIFACT.read_bytes() == b"result\n"
     ARTIFACT.unlink()
-    run("tar", "-C", "/opt", "-xpf", "-", input=archive)
+    # Restore the live task's archive. Keep the stopped copy for the later
+    # administrator and session checks across database replacements.
+    run("tar", "-C", "/opt", "-xzpf", "-", input=backup.archive)
     check_portable()
 
     # A failed restore must keep the saved configuration and data for retry.
@@ -300,6 +309,7 @@ def run_fixture(binary):
         assert run(CLI, "username") == username
         assert config_path.read_bytes() == config
         reboot.check()
+        backup.check_restored()
         run("systemctl", "is-active", "--quiet", SERVICE)
         run("systemctl", "is-enabled", "--quiet", SERVICE)
     check_isolation()
@@ -331,6 +341,7 @@ def run_fixture(binary):
     assert not any(plan["enabled"] for plan in task["plans"])
     assert task["last"] is None and not probe.request("tasks/runs")
     reboot.check(disarmed=True)
+    backup.check_restored(disarmed=True)
     purge()
     ARTIFACT.unlink()
     check_session_swap(binary, probe, archive, day)
