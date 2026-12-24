@@ -11,6 +11,7 @@ pub(crate) async fn initialize(pool: &SqlitePool) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    super::deletion::resume(pool).await?;
     Ok(())
 }
 

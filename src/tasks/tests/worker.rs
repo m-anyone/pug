@@ -36,6 +36,51 @@ async fn results(tasks: &Tasks) -> anyhow::Result<Vec<(String, String)>> {
 }
 
 #[tokio::test]
+async fn restore_pending_deletion_preserves_a_live_worker_until_reconciled() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pug.db");
+    let (tasks, _, task, run) = admit(&path).await?;
+    // A portable deletion marker may be restored onto a host still running
+    // the same task. Its pending worker must be allowed to finish.
+    sqlx::query("UPDATE main.task SET definition=NULL WHERE id=?")
+        .bind(task.id)
+        .execute(&tasks.db)
+        .await?;
+    tasks.db.close().await;
+
+    let db = Accounts::open(&path, true).await?;
+    let tasks = Tasks::new(db.pool(), &config::Tasks::default());
+    let counts = || {
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM main.task),
+                (SELECT COUNT(*) FROM history.task_run),
+                (SELECT COUNT(*) FROM history.task_worker)",
+        )
+    };
+    assert_eq!(counts().fetch_one(&tasks.db).await?, (1, 1, 1));
+    assert!(matches!(tasks.run(run.id).await, Err(Error::Missing)));
+    tasks
+        .reconcile(|| async {
+            ActiveUnits::parse(&format!(
+                "pug-worker-{}.service loaded active running",
+                run.id
+            ))
+        })
+        .await?;
+    super::super::deletion::resume(&tasks.db).await?;
+    assert_eq!(counts().fetch_one(&tasks.db).await?, (1, 1, 1));
+    tasks.recover().await?;
+    super::super::deletion::resume(&tasks.db).await?;
+    assert_eq!(counts().fetch_one(&tasks.db).await?, (0, 0, 0));
+    // An interrupted worker's audit survives deletion of the script and output.
+    let audit = results(&tasks).await?;
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].0, "failure");
+    assert!(audit[0].1.contains("运行中断"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn restored_root_task_requires_a_current_grant_at_dispatch() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("pug.db"), true).await?;

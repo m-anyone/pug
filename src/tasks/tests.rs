@@ -1,4 +1,5 @@
 mod backup;
+mod deletion;
 mod history;
 mod reboot;
 mod worker;

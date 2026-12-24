@@ -82,7 +82,16 @@ class TaskProbe:
         current = self.request(f"tasks/{task_id}")
         assert current["last"]["id"] == job["id"] and current["next"] == []
         assert self.request(lookup) == current["last"]
-        return task_id
+        return current, lookup
+
+    def check_deleted(self, task, lookup):
+        task_id = task["id"]
+        self.request(f"tasks/{task_id}", expected=404)
+        self.request(f"tasks/runs/{task['last']['id']}", expected=404)
+        self.request(lookup, expected=404)
+        assert not self.request(f"tasks/runs?taskId={task_id}")
+        assert all(row["taskId"] != task_id for row in self.request("tasks/runs"))
+        assert all(row["id"] != task_id for row in self.request("tasks")["tasks"])
 
     def execute(self):
         task = self.request(self.task)

@@ -5,6 +5,8 @@ CREATE TABLE task (
     task_key TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
     version INTEGER NOT NULL DEFAULT 1,
     saved_minute INTEGER NOT NULL DEFAULT (unixepoch() / 60),
-    definition TEXT NOT NULL CHECK (json_valid(definition)),
+    -- NULL keeps only a pending deletion until local history is gone.
+    definition TEXT CHECK (definition IS NULL OR json_valid(definition)),
     request_id TEXT UNIQUE
 );
+CREATE INDEX task_pending_cleanup ON task(task_key) WHERE definition IS NULL;

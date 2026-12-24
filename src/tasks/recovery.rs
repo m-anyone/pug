@@ -18,6 +18,11 @@ impl Tasks {
             loop {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 tasks.check_workers().await;
+                // A restored marker can outlive a worker. Retry once that
+                // worker has published its outcome or been reconciled.
+                if let Err(error) = super::deletion::resume(&tasks.db).await {
+                    tracing::warn!(?error, "Cannot check pending task deletions");
+                }
             }
         });
     }

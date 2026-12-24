@@ -13,10 +13,11 @@ const PER_TASK: i64 = 100;
 const FIELDS: &str =
     "id, task_id, name, user, action, trigger, started_at, duration_ms, status, exit_code";
 
-// Apply ownership checks before ordering or limiting results.
+// Apply ownership and deletion checks before ordering or limiting results.
 // The same host can retain history from a different portable database.
 const VISIBLE_RUNS: &str = "(SELECT r.* FROM history.task_run r
-    JOIN main.task t ON t.id=r.task_id AND t.task_key=r.task_key)";
+    JOIN main.task t ON t.id=r.task_id AND t.task_key=r.task_key
+    WHERE t.definition IS NOT NULL)";
 
 #[derive(Debug, FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +80,7 @@ impl Run {
                     (SELECT id FROM history.task_run
                      WHERE task_id=t.id AND task_key=t.task_key AND status='running'),
                     (SELECT MAX(id) FROM history.task_run WHERE task_id=t.id AND task_key=t.task_key))
-                FROM main.task t)"
+                FROM main.task t WHERE t.definition IS NOT NULL)"
         ))
         .fetch_all(db)
         .await?;

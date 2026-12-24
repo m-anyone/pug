@@ -127,6 +127,38 @@ def check_uninstall_busy(*options):
     assert attempt.returncode > 0 and b"tasks are still running" in attempt.stderr, attempt
 
 
+def deletion_rows(task_id):
+    # Read both live databases through SQLite so committed WAL pages are included.
+    uri = (ROOT / "data/pug.db").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.execute("ATTACH DATABASE ? AS history", (RUN_DB.as_uri() + "?mode=ro",))
+        task = db.execute("SELECT task_key, definition FROM task WHERE id=?", (task_id,)).fetchone()
+        runs = db.execute("SELECT task_key, id, output FROM history.task_run WHERE task_id=?",
+                          (task_id,)).fetchall()
+        return task, runs
+
+
+def check_delete_recovery(probe, task, lookup):
+    task_id, run_id = task["id"], task["last"]["id"]
+    # Keep the failure in place until the service stops, so only startup can finish cleanup.
+    with closing(sqlite3.connect(RUN_DB.as_uri() + "?mode=rw", uri=True, isolation_level=None)) as db:
+        db.execute(f"""CREATE TRIGGER block_cleanup BEFORE DELETE ON task_run
+                       WHEN OLD.id={run_id:d} BEGIN SELECT RAISE(ABORT, 'cleanup blocked'); END""")
+        try:
+            probe.request(f"tasks/{task_id}/delete", {"revision": task["revision"]}, expected=204)
+            probe.check_deleted(task, lookup)
+            marker, runs = deletion_rows(task_id)
+            assert marker and marker[1] is None, marker
+            assert runs == [(marker[0], run_id, "manual\n")], runs
+            run(CLI, "stop")
+            check_portable()
+        finally:
+            db.execute("DROP TRIGGER block_cleanup")
+    run(CLI, "start")
+    assert deletion_rows(task_id) == (None, [])
+    probe.check_deleted(task, lookup)
+
+
 def check_session_swap(binary, source, archive, day):
     # Both independent installations still have their initial administrator
     # revision. Keep the same URL and host databases across both volume changes.
@@ -210,7 +242,7 @@ def run_fixture(binary):
         probe.request("network/wifi", {"name": name, "action": "reconnect",
                       "enabled": False, "minutes": 15}, expected=204)
     old_run = probe.execute()
-    manual_id = probe.check_manual()
+    manual, _ = probe.check_manual()
     root = RootProbe(probe)
     config_path = ROOT / "config.toml"
     defaults = config_path.read_bytes()
@@ -290,7 +322,7 @@ def run_fixture(binary):
             new_run = probe.execute()
             # The new run can reuse the numeric ID, but has a different request ID.
             probe.request(old_lookup, expected=404)
-            probe.check_manual(manual_id)
+            manual, lookup = probe.check_manual(manual["id"])
             root.execute()
             assert probe.output != old_output
         else:
@@ -305,7 +337,9 @@ def run_fixture(binary):
         run("systemctl", "is-active", "--quiet", SERVICE)
         run("systemctl", "is-enabled", "--quiet", SERVICE)
     check_isolation()
+    check_delete_recovery(probe, manual, lookup)
     logs.check_retained()
+    probe.check_local_run(new_run)
     worker = WorkerProbe(probe)
     # Retain the restored task but remove its authorization on this host.
     config_path.write_bytes(defaults)

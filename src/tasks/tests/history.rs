@@ -127,7 +127,7 @@ async fn manual_result_lookup_stays_read_only_when_the_original_run_expires() ->
 }
 
 #[tokio::test]
-async fn failed_task_deletion_rolls_back_history_cleanup() -> anyhow::Result<()> {
+async fn failed_deletion_marker_preserves_task_and_history() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let db = Accounts::open(&dir.path().join("test.db"), true).await?;
     let (name, password) = db.initialize().await?.unwrap();
@@ -136,9 +136,9 @@ async fn failed_task_deletion_rolls_back_history_cleanup() -> anyhow::Result<()>
     let zone = system::local_timezone();
     let task = tasks.save(&token, None, example(), &zone, None).await?;
     let run = seed_runs(&tasks, task.id, 1, "success").await?;
-    // Fail the second delete after the transaction has removed the run.
+    // Fail the first commit before the cleanup can touch local history.
     sqlx::query(
-        "CREATE TRIGGER block_delete BEFORE DELETE ON task
+        "CREATE TRIGGER block_delete BEFORE UPDATE OF definition ON task WHEN NEW.definition IS NULL
          BEGIN SELECT RAISE(ABORT, 'injected failure'); END",
     )
     .execute(db.pool())

@@ -30,7 +30,7 @@ pub(crate) struct Task {
 
 impl Record {
     pub async fn read(db: &mut SqliteConnection, id: i64) -> Result<Self> {
-        sqlx::query_as("SELECT * FROM task WHERE id=?")
+        sqlx::query_as("SELECT * FROM task WHERE id=? AND definition IS NOT NULL")
             .bind(id)
             .fetch_optional(db)
             .await?
@@ -67,7 +67,7 @@ impl Tasks {
         let mut tx = self.db.begin().await?;
         let records = sqlx::query_as::<_, Record>(
             "SELECT id,task_key,version,saved_minute,json_set(definition,'$.code','') AS definition
-             FROM task ORDER BY id DESC",
+             FROM task WHERE definition IS NOT NULL ORDER BY id DESC",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -181,37 +181,6 @@ impl Tasks {
         tx.commit().await?;
         Ok(view)
     }
-
-    pub(crate) async fn delete(&self, token: &str, id: i64, base: &str) -> Result<()> {
-        let _guard = system::SETTINGS_LOCK.read().await;
-        let (mut tx, actor) = self.write(token).await?;
-        let task = Record::read(&mut tx, id).await?;
-        task.check(base, &system::local_timezone())?;
-        if Run::active(&mut tx, id).await? {
-            return Err(Error::Busy);
-        }
-        // SQLite foreign keys are local to each database. Delete the attached
-        // history explicitly in the transaction that removes the task.
-        sqlx::query("DELETE FROM history.task_run WHERE task_id=?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM task WHERE id=?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        actor
-            .write(
-                &mut tx,
-                Category::Tasks,
-                Outcome::Success,
-                "删除任务",
-                &task.definition.summary(id),
-            )
-            .await?;
-        tx.commit().await?;
-        Ok(())
-    }
 }
 
 pub(super) fn revision(task_key: &str, version: i64, zone: &str) -> String {
@@ -221,7 +190,7 @@ pub(super) fn revision(task_key: &str, version: i64, zone: &str) -> String {
 // Disable schedules on uninstall while retaining the scripts for review.
 pub(crate) async fn disarm(db: &sqlx::SqlitePool) -> anyhow::Result<()> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    for mut row in sqlx::query_as::<_, Record>("SELECT * FROM task")
+    for mut row in sqlx::query_as::<_, Record>("SELECT * FROM task WHERE definition IS NOT NULL")
         .fetch_all(&mut *tx)
         .await?
     {

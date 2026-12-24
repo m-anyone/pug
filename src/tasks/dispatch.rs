@@ -40,7 +40,7 @@ impl Tasks {
         let rows = sqlx::query_as::<_, (i64, String, i64, Json<Vec<Plan>>, Option<Action>)>(
             "SELECT id,task_key,version,json_extract(definition,'$.plans'),
                     json_extract(definition,'$.action') FROM task
-             WHERE json_array_length(definition,'$.plans') > 0",
+             WHERE definition IS NOT NULL AND json_array_length(definition,'$.plans') > 0",
         )
         .fetch_all(&self.db)
         .await?;

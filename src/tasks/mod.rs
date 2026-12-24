@@ -1,5 +1,6 @@
 mod claim;
 mod definition;
+mod deletion;
 mod dispatch;
 mod history;
 mod reboot;
