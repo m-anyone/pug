@@ -8,7 +8,7 @@ use super::{
 use crate::system;
 
 pub(crate) enum Manual {
-    Script(Option<String>),
+    Worker(Option<String>),
     Reboot(String),
 }
 
@@ -37,18 +37,18 @@ impl Tasks {
         let zone = system::local_timezone();
         // Only scheduled tasks need a minute check. Manual runs read the saved
         // definition directly, including after a restore with no plans field.
-        let rows = sqlx::query_as::<_, (i64, String, i64, Json<Vec<Plan>>, bool)>(
+        let rows = sqlx::query_as::<_, (i64, String, i64, Json<Vec<Plan>>, Option<Action>)>(
             "SELECT id,task_key,version,json_extract(definition,'$.plans'),
-                    json_extract(definition,'$.action') IS 'reboot' FROM task
+                    json_extract(definition,'$.action') FROM task
              WHERE json_array_length(definition,'$.plans') > 0",
         )
         .fetch_all(&self.db)
         .await?;
-        for (id, key, version, plans, reboot) in rows {
+        for (id, key, version, plans, action) in rows {
             match schedule::due(&plans, &zone, now) {
                 Ok(true) => {
                     let base = revision(&key, version, &zone);
-                    let trigger = Trigger::Scheduled(now, reboot.then_some(Action::Reboot));
+                    let trigger = Trigger::Scheduled(now, action);
                     if let Err(err) = self.dispatch(id, &base, trigger).await {
                         tracing::warn!(id, ?err, "Scheduled task could not start");
                     }
@@ -71,7 +71,7 @@ impl Tasks {
         // Finish recording the result even if the POST disconnects during reboot.
         tokio::spawn(async move {
             let trigger = match &request {
-                Manual::Script(key) => {
+                Manual::Worker(key) => {
                     validate_key(key.as_deref())?;
                     Trigger::Manual(&token, key.as_deref())
                 }
@@ -91,7 +91,11 @@ impl Tasks {
 
     async fn dispatch(&self, id: i64, base: &str, trigger: Trigger<'_>) -> Result<Option<Run>> {
         let scheduled = matches!(trigger, Trigger::Scheduled(..));
-        let reboot = trigger.action().map(|Action::Reboot| (self.reboot)());
+        let reboot = matches!(
+            trigger,
+            Trigger::Reboot(..) | Trigger::Scheduled(_, Some(Action::Reboot))
+        )
+        .then(|| (self.reboot)());
         let handoff = HANDOFF.read().await;
         let Some((run, launch)) = self.claim(id, base, trigger).await? else {
             return Ok(None);

@@ -1,6 +1,7 @@
-//! One online backup implementation for the CLI.
+//! One online backup implementation for the CLI and the built-in task.
 mod archive;
 mod directory;
+mod filename;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -10,9 +11,13 @@ use anyhow::{Context, Result, ensure};
 use directory::Directory;
 use std::path::{Path, PathBuf};
 
+pub(crate) use directory::{Listing, check_path, list, validate_directory};
+pub(crate) use filename::{check_filename, normalize_filename};
+
 struct Destination {
     directory: Directory,
     filename: String,
+    replace: bool,
 }
 
 impl Destination {
@@ -20,6 +25,28 @@ impl Destination {
         let directory = Directory::open(directory).map_err(anyhow::Error::msg)?;
         directory.writable().map_err(anyhow::Error::msg)?;
         Ok(directory)
+    }
+
+    fn for_task(directory: &str, task_key: &str, filename: &str) -> Result<Self> {
+        // The portable key survives edits and restores. Validate it before
+        // using it in a root-owned filename, even for a restored database.
+        ensure!(
+            task_key.len() == 32
+                && task_key
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "备份任务标识无效"
+        );
+        let filename = if filename.is_empty() {
+            format!("pug-task-{task_key}.tar.gz")
+        } else {
+            normalize_filename(filename).map_err(anyhow::Error::msg)?
+        };
+        Ok(Self {
+            directory: Self::open(directory)?,
+            filename,
+            replace: true,
+        })
     }
 
     fn new(directory: &str, filename: Option<&str>) -> Result<Self> {
@@ -43,6 +70,7 @@ impl Destination {
         Ok(Self {
             directory: Self::open(directory)?,
             filename,
+            replace: false,
         })
     }
 
@@ -63,11 +91,20 @@ impl Destination {
 }
 
 // The command dispatcher already holds the maintenance lock during the
-// command and its audit entry.
+// command and its audit entry. Workers acquire it independently of the panel.
 pub(crate) async fn command(destination: &Path) -> Result<PathBuf> {
     create(
         Path::new(cli::ROOT),
         Destination::from_argument(destination)?,
+    )
+    .await
+}
+
+pub(crate) async fn run_task(directory: &str, task_key: &str, filename: &str) -> Result<PathBuf> {
+    let _maintenance = cli::lock::maintenance()?;
+    create(
+        Path::new(cli::ROOT),
+        Destination::for_task(directory, task_key, filename)?,
     )
     .await
 }

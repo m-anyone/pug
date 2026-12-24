@@ -5,8 +5,8 @@ use crate::{cli::lock::Busy, reboot::request};
 
 impl Tasks {
     // The claim is already durable and HANDOFF excludes worker recovery.
-    // Only script jobs have worker snapshots. A reboot can never be replayed
-    // by a worker on the next boot.
+    // Reboot requests remain in the panel process. Only scripts and backups
+    // are handed off to independent workers.
     pub(super) async fn run_reboot(
         &self,
         id: i64,

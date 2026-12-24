@@ -1,15 +1,17 @@
 //! The picker and the worker resolve a host path independently. A saved path
 //! may point to another mount or a symlink by the time the schedule fires.
 use crate::cli;
+use serde::Serialize;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::{
     ffi::CString,
-    fs::File,
+    fs::{self, File},
     os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
 
+const LIMIT: usize = 200;
 type Validation<T> = Result<T, &'static str>;
 
 fn reserved(path: &Path) -> bool {
@@ -92,4 +94,47 @@ impl Directory {
         }
         Ok(())
     }
+}
+
+pub(crate) fn validate_directory(path: &str) -> Validation<()> {
+    Directory::open(path)?.writable()
+}
+
+#[derive(Serialize)]
+pub(crate) struct Listing {
+    path: PathBuf,
+    directories: Vec<String>,
+    selectable: bool,
+    truncated: bool,
+}
+
+pub(crate) fn list(path: &str) -> Validation<Listing> {
+    let dir = Directory::open(path)?;
+    let mut directories = Vec::new();
+    let mut truncated = false;
+    for entry in fs::read_dir(dir.pinned()).map_err(|_| "无法读取目录")? {
+        let entry = entry.map_err(|_| "无法读取目录")?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with('.')
+            || name.chars().any(char::is_control)
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+            || reserved(&dir.path.join(&name))
+        {
+            continue;
+        }
+        if directories.len() == LIMIT {
+            truncated = true;
+            break;
+        }
+        directories.push(name);
+    }
+    directories.sort();
+    Ok(Listing {
+        selectable: dir.writable().is_ok(),
+        path: dir.path,
+        directories,
+        truncated,
+    })
 }

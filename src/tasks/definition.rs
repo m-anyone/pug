@@ -2,10 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, Plan, Result, Tasks, schedule};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
 pub(crate) enum Action {
     Reboot,
+    Backup,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -15,6 +17,11 @@ pub(crate) struct Definition {
     // Script definitions keep their original wire and storage format.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<Action>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub directory: String,
+    // Existing backups use their stable task key for the archive name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filename: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub code: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -42,13 +49,13 @@ impl Definition {
     }
 
     pub(super) fn summary(&self, id: i64) -> String {
-        let kind = if self.action.is_some() {
-            "重启主机".to_owned()
-        } else {
-            format!(
+        let kind = match self.action {
+            Some(Action::Reboot) => "重启主机".to_owned(),
+            Some(Action::Backup) => "备份 Pug".to_owned(),
+            None => format!(
                 "{} 脚本, 执行用户 {}, 超时 {} 分钟",
                 self.interpreter, self.user, self.timeout
-            )
+            ),
         };
         let schedule = if self.plans.is_empty() {
             "仅手动运行".to_owned()
@@ -64,6 +71,8 @@ impl Definition {
     pub(super) fn changes(&self, id: i64, previous: &Self) -> String {
         let fields = [
             (self.name != previous.name, "名称"),
+            (self.directory != previous.directory, "保存目录"),
+            (self.filename != previous.filename, "文件名"),
             (self.code != previous.code, "脚本内容"),
             (self.interpreter != previous.interpreter, "解释器"),
             (self.user != previous.user, "执行用户"),
@@ -81,18 +90,28 @@ impl Definition {
         detail
     }
 
-    // Also check restored presets before dispatch. The privileged action
-    // accepts only its fixed identifier, a display name and a schedule.
-    pub(super) fn validate_preset(&self) -> Result<()> {
-        if self.action != Some(Action::Reboot)
-            || !self.code.is_empty()
+    // Recheck the shape of restored tasks and worker snapshots. The worker
+    // checks the actual destination on the execution host after claiming.
+    pub(super) fn validate_action(&self) -> Result<()> {
+        let script = !self.code.is_empty()
             || !self.interpreter.is_empty()
             || !self.user.is_empty()
-            || self.timeout != 0
-        {
-            return Err(Error::Invalid("重启预设仅接受任务名称和运行计划"));
+            || self.timeout != 0;
+        let destination = !self.directory.is_empty() || !self.filename.is_empty();
+        match self.action {
+            Some(Action::Reboot) if script || destination => {
+                Err(Error::Invalid("重启预设仅接受任务名称和运行计划"))
+            }
+            Some(Action::Backup) if script => Err(Error::Invalid(
+                "备份预设仅接受任务名称, 保存目录, 文件名和运行计划",
+            )),
+            Some(Action::Backup) => {
+                crate::backup::check_path(&self.directory).map_err(Error::Invalid)?;
+                crate::backup::check_filename(&self.filename).map_err(Error::Invalid)
+            }
+            None if destination => Err(Error::Invalid("保存目录和文件名仅适用于备份任务")),
+            _ => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -104,9 +123,8 @@ impl Tasks {
         {
             return Err(Error::Invalid("请填写 1 到 64 个字符的任务名称"));
         }
-        if task.action.is_some() {
-            task.validate_preset()?;
-        } else {
+        task.validate_action()?;
+        if task.action.is_none() {
             if task.code.trim().is_empty() || task.code.len() > 65536 || task.code.contains('\0') {
                 return Err(Error::Invalid("请填写有效的脚本内容, 最大 64 KiB"));
             }

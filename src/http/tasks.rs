@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod changes;
+mod directories;
 use changes::{create, delete, reboot, run, update};
 
 pub(super) fn routes() -> Router<App> {
@@ -26,6 +27,7 @@ pub(super) fn routes() -> Router<App> {
         .layer(DefaultBodyLimit::max(512 * 1024))
         .merge(
             Router::new()
+                .route("/tasks/backup-directories", post(directories::list))
                 .route("/tasks/{id}/run", get(run_result).post(run))
                 .route("/tasks/{id}/reboot", post(reboot))
                 .route("/tasks/{id}/delete", post(delete))

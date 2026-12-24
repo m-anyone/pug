@@ -163,6 +163,8 @@ async fn systemd_runner_smoke() -> Result<()> {
     let id = 10_000_000_000 + i64::from(std::process::id());
     let mut task = Definition {
         action: None,
+        directory: String::new(),
+        filename: String::new(),
         name: "runner smoke test".into(),
         code: r#"set -eu
 test "$(id -u)" != 0

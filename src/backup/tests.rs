@@ -1,6 +1,7 @@
+mod task;
+
 use super::*;
 use crate::auth::Accounts;
-use directory::check_path;
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},

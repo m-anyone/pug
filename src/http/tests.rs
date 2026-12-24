@@ -1,4 +1,5 @@
 mod account;
+mod backup;
 mod logs;
 mod network;
 mod reboot;

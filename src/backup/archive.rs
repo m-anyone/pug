@@ -9,6 +9,29 @@ use std::{
 use tempfile::NamedTempFile;
 use tokio::process::Command;
 
+// Replace only a regular archive owned by the worker. In particular, never
+// follow a symlink or remove it to make space for a backup.
+fn previous_archive(path: &Path, display: &Path) -> Result<bool> {
+    let info = match path.symlink_metadata() {
+        Ok(info) => info,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    ensure!(
+        info.is_file() && info.uid() == unsafe { libc::geteuid() },
+        "请检查同名备份文件的类型和所有者"
+    );
+    // If the original mount moved, keep its last known good archive intact.
+    let current = display
+        .symlink_metadata()
+        .context("保存位置已变更, 请检查备份目录")?;
+    ensure!(
+        current.dev() == info.dev() && current.ino() == info.ino(),
+        "保存位置已变更, 请检查备份目录"
+    );
+    Ok(true)
+}
+
 pub(super) async fn publish(stage: &Path, target: Destination) -> Result<PathBuf> {
     let dir = target.directory.pinned();
     let path = dir.join(&target.filename);
@@ -42,8 +65,19 @@ pub(super) async fn publish(stage: &Path, target: Destination) -> Result<PathBuf
         "归档失败, 请检查磁盘空间和 gzip"
     );
     file.sync_all()?;
-    output
-        .persist_noclobber(&path)
+    // Stage on the same filesystem. A single rename replaces a task's last
+    // completed archive only after compression and sync have both succeeded.
+    let published = if target.replace && previous_archive(&path, &display)? {
+        let staged = output.path().symlink_metadata()?;
+        ensure!(
+            staged.dev() == meta.dev() && staged.ino() == meta.ino(),
+            "临时归档已变更, 请检查保存目录"
+        );
+        output.persist(&path)
+    } else {
+        output.persist_noclobber(&path)
+    };
+    published
         .map_err(|err| err.error)
         .with_context(|| format!("无法保存 {}, 请核对文件名和目录权限", display.display()))?;
     target

@@ -138,10 +138,10 @@ pub(super) async fn run(
             session.token,
             id,
             revision(body.revision)?,
-            Manual::Script(body.request_id),
+            Manual::Worker(body.request_id),
         )
         .await;
-    checked(&app, &session.actor, "手动运行脚本", Some(id), run)
+    checked(&app, &session.actor, "手动运行任务", Some(id), run)
         .await
         .map(Json)
 }

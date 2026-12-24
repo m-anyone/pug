@@ -13,6 +13,8 @@ fn task(code: &str, enabled: bool) -> Definition {
     Definition {
         name: "backup".into(),
         action: None,
+        directory: String::new(),
+        filename: String::new(),
         code: code.into(),
         interpreter: "sh".into(),
         user: "pug-task".into(),

@@ -1,3 +1,4 @@
+mod backup;
 mod history;
 mod reboot;
 mod worker;
@@ -16,6 +17,8 @@ impl Tasks {
 fn example() -> Definition {
     Definition {
         action: None,
+        directory: String::new(),
+        filename: String::new(),
         name: "示例任务".into(),
         code: "echo example".into(),
         interpreter: "sh".into(),
@@ -194,7 +197,7 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
                 token.clone(),
                 task.id,
                 changed.revision.clone(),
-                Manual::Script(Some(key.into()))
+                Manual::Worker(Some(key.into()))
             )
             .await,
         Err(Error::Conflict)

@@ -1,3 +1,4 @@
+mod backup;
 mod delete;
 mod lookup;
 mod reboot;

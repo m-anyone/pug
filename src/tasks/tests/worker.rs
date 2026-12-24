@@ -120,7 +120,8 @@ async fn one_worker_takes_the_snapshot_and_publishes_during_recovery() -> anyhow
         (Err(_), Ok(job)) => (second, job),
         _ => panic!("expected a single worker to take the snapshot"),
     };
-    assert_eq!(job, (task.id, example()));
+    let (task_id, _, definition) = job;
+    assert_eq!((task_id, definition), (task.id, example()));
     assert!(local_worker::take(&mut worker, run.id).await.is_err());
     tasks.finish(run.id, 0, &launch_failure()).await?;
     assert_eq!(tasks.run(run.id).await?.status, "running");

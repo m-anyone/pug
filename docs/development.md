@@ -1,6 +1,6 @@
 # 在 Mac 上开发 Pug
 
-Pug 将 React 前端嵌入 Rust 程序, 同一份 Linux 可执行文件提供 Web 服务和 CLI. Ubuntu 上的系统设置通过 D-Bus 读写, systemd 管理主服务和脚本执行器, Pug 服务统一调度脚本和重启预设.
+Pug 将 React 前端嵌入 Rust 程序, 同一份 Linux 可执行文件提供 Web 服务和 CLI. Ubuntu 上的系统设置通过 D-Bus 读写, systemd 管理主服务和脚本执行器, Pug 服务统一调度脚本, 备份和重启预设.
 
 Mac 负责编辑源码和运行 Vite. Ubuntu 虚拟机负责 Linux 编译, 运行和系统设置测试. 开发后端以 root 身份运行并读写虚拟机里的 `/opt/pug` 和 `/var/lib/pug`. 请使用独立的开发虚拟机, 主机名和时区修改会真实生效.
 
@@ -113,7 +113,7 @@ CLI 和 Web 服务通过 `/run/pug-maintenance.lock` 协调维护操作, 通过 
 
 ### 定时任务
 
-[定时任务](tasks.md) 支持编辑脚本和重启预设, 预览运行计划和查看运行记录. 在 Linux 虚拟机上使用 systemd 验证实际执行和超时处理.
+[定时任务](tasks.md) 支持编辑脚本, 备份和重启预设, 预览运行计划和查看运行记录. 在 Linux 虚拟机上使用 systemd 验证实际执行和超时处理.
 
 创建和更新任务时提交完整定义. 省略 `task.plans` 或传入空数组都表示仅手动运行, 更新时会清空原有计划. 自定义脚本保存后使用返回的 `revision` 调用 `POST /api/tasks/{id}/run` 手动执行一次, 运行记录中 `trigger` 为 `manual`.
 
@@ -122,6 +122,12 @@ CLI 和 Web 服务通过 `/run/pug-maintenance.lock` 协调维护操作, 通过 
 任务创建时生成固定的 `task_key`. 任务修订号和本机运行记录都关联该标识, 主库切换后可区分编号相同的不同任务.
 
 调度器核对执行用户的授权后, 把本次运行的脚本和参数暂存在本机历史库中. systemd 临时服务 `pug-worker-<运行编号>.service` 调用当前程序的内部命令 `task-worker` 领取一次, 再由 `pug-task-<任务编号>.service` 以指定的执行用户运行脚本. 执行器负责采集输出, 将结果写入本机历史库后退出. 服务启动时及运行期间会核对这两个单元, 确认均已结束且缺少结果时才标记为已中断.
+
+### 在线备份
+
+备份任务使用 `action: "backup"`, `name`, `directory` 和可选的 `filename`, `plans`. 保存自定义文件名时补全 `.tar.gz` 后缀. 通过已登录的 `POST /api/tasks/backup-directories` 传入 `{"path":"/"}` 浏览服务器目录. 新建和修改路径时检查目录, 运行时再次检查. 手动运行复用 `POST /api/tasks/{id}/run`, 执行器从已保存的任务快照读取路径.
+
+CLI 和执行器共用[在线备份](../src/backup/mod.rs)逻辑. 获取维护锁后, 使用独立 SQLite 连接执行 `VACUUM main INTO`, 校验配置, 完整性和迁移版本, 将快照打包到目标目录中的临时文件, 同步完成后发布. CLI 只创建新文件. 任务执行器使用领取时的文件名, 留空时按 `task_key` 生成固定文件名 `pug-task-<task_key>.tar.gz`, 通过同目录原子重命名替换同名归档. 运行记录的 `action` 用于区分备份和重启, 归档路径写入本机运行输出.
 
 ### 重启预设和开关机记录
 

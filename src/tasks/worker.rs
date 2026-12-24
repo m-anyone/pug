@@ -1,7 +1,7 @@
 //! One independent root supervisor per run. Only the inner script unit uses
 //! the task identity, and only the supervisor holds the output pipe and DB.
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use super::{
-    Definition,
+    Action, Definition,
     runner::{self, Outcome},
     units::ActiveUnits,
 };
@@ -71,12 +71,15 @@ pub(super) async fn launch(id: i64) -> Result<()> {
 }
 
 // Consume the snapshot before executing. A duplicate or delayed invocation
-// cannot replay a script or pick up edits made after the original claim.
-pub(super) async fn take(db: &mut SqliteConnection, id: i64) -> Result<(i64, Definition)> {
+// cannot replay a task or pick up edits made after the original claim.
+// The claimed key identifies the same backup across edits and restores.
+pub(super) async fn take(db: &mut SqliteConnection, id: i64) -> Result<(i64, String, Definition)> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (task_id, Json(task)): (i64, Json<Definition>) = sqlx::query_as(
-        "SELECT r.task_id, w.definition FROM task_worker w JOIN task_run r ON r.id=w.run_id
-         WHERE r.id=? AND r.status='running'",
+    let (task_id, task_key, Json(task)): (i64, String, Json<Definition>) = sqlx::query_as(
+        "SELECT r.task_id, r.task_key, w.definition FROM task_worker w JOIN task_run r ON r.id=w.run_id
+         WHERE r.id=? AND r.status='running'
+           AND r.action IS json_extract(w.definition,'$.action')
+           AND r.user=coalesce(json_extract(w.definition,'$.user'), '')",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -87,7 +90,7 @@ pub(super) async fn take(db: &mut SqliteConnection, id: i64) -> Result<(i64, Def
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok((task_id, task))
+    Ok((task_id, task_key, task))
 }
 
 pub(super) async fn publish(
@@ -110,16 +113,45 @@ pub(super) async fn publish(
     Ok(())
 }
 
+// A backup is a fixed operation in the supervisor. Only a custom script
+// enters the interpreter with its authorized execution user.
+pub(super) async fn execute(
+    task_id: i64,
+    task_key: &str,
+    task: &Definition,
+    backup: impl AsyncFnOnce(&str, &str, &str) -> Result<PathBuf>,
+) -> Result<Outcome> {
+    task.validate_action()?;
+    match task.action {
+        None => runner::execute(task_id, task).await,
+        Some(Action::Reboot) => anyhow::bail!("重启请求需要由面板处理"),
+        Some(Action::Backup) => {
+            let (status, output) = match backup(&task.directory, task_key, &task.filename).await {
+                Ok(path) => ("success", format!("备份已保存到 {}", path.display())),
+                Err(error) if error.is::<crate::cli::lock::Busy>() => {
+                    ("skipped", "系统忙, 已跳过本次备份".into())
+                }
+                Err(error) => ("failed", format!("备份失败, {error:#}")),
+            };
+            Ok(Outcome {
+                status: status.into(),
+                exit_code: None,
+                output,
+            })
+        }
+    }
+}
+
 pub(crate) async fn run(history: &Path, id: i64) -> Result<()> {
-    // Keep the original DB connection for the lifetime of this worker. The
-    // panel can checkpoint and unmount its portable database independently.
+    // Keep the original local history connection for the lifetime of this
+    // worker, including when the panel restarts during execution.
     let options = SqliteConnectOptions::new()
         .filename(history)
         .create_if_missing(false);
     let mut db = SqliteConnection::connect_with(&options).await?;
-    let (task_id, task) = take(&mut db, id).await?;
+    let (task_id, task_key, task) = take(&mut db, id).await?;
     let start = Instant::now();
-    let result = runner::execute(task_id, &task)
+    let result = execute(task_id, &task_key, &task, crate::backup::run_task)
         .await
         .unwrap_or_else(|error| Outcome {
             status: "failed".into(),

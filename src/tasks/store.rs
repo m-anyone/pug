@@ -1,7 +1,7 @@
 use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection, types::Json};
 
-use super::{Definition, Error, Result, Run, Tasks, schedule, validate_key};
+use super::{Action, Definition, Error, Result, Run, Tasks, schedule, validate_key};
 use crate::{
     audit::{Category, Outcome},
     system,
@@ -99,8 +99,24 @@ impl Tasks {
         key: Option<&str>,
     ) -> Result<Task> {
         task.name = task.name.trim().to_owned();
+        if task.action == Some(Action::Backup) {
+            // Persist the final basename so retries, edits and the worker
+            // snapshot all refer to the same archive.
+            task.filename =
+                crate::backup::normalize_filename(&task.filename).map_err(Error::Invalid)?;
+        }
         self.validate(&task)?;
         validate_key(key)?;
+        let destination = if task.action == Some(Action::Backup) {
+            // A mounted destination may be slow. Probe it before taking locks.
+            let directory = task.directory.clone();
+            tokio::task::spawn_blocking(move || crate::backup::validate_directory(&directory))
+                .await
+                .map_err(anyhow::Error::from)?
+                .map_err(Error::Invalid)
+        } else {
+            Ok(())
+        };
         let _guard = system::SETTINGS_LOCK.read().await;
         if timezone != system::local_timezone() {
             return Err(Error::Conflict);
@@ -113,6 +129,10 @@ impl Tasks {
             if row.definition.action != task.action {
                 return Err(Error::Invalid("请为其他任务类型新建任务"));
             }
+            // A restored schedule can be disabled before its mount returns.
+            if row.definition.directory != task.directory {
+                destination?;
+            }
             let saved = sqlx::query_as::<_, Record>(
                 "UPDATE task SET definition=?, version=version+1, saved_minute=unixepoch()/60
                  WHERE id=? RETURNING *",
@@ -123,6 +143,7 @@ impl Tasks {
             .await?;
             (saved, Some(("修改任务", task.changes(id, &row.definition))))
         } else {
+            destination?;
             // A lost response can safely be retried with the same creation key.
             let inserted = sqlx::query_as::<_, Record>(
                 "INSERT INTO task (definition,request_id) VALUES (?,?)

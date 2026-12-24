@@ -13,11 +13,11 @@ pub(super) enum Trigger<'a> {
 }
 
 impl Trigger<'_> {
-    pub(super) fn action(&self) -> Option<Action> {
+    fn accepts(&self, action: Option<Action>) -> bool {
         match self {
-            Self::Manual(..) => None,
-            Self::Reboot(..) => Some(Action::Reboot),
-            Self::Scheduled(_, action) => *action,
+            Self::Manual(..) => matches!(action, None | Some(Action::Backup)),
+            Self::Reboot(..) => action == Some(Action::Reboot),
+            Self::Scheduled(_, expected) => action == *expected,
         }
     }
 }
@@ -44,9 +44,10 @@ impl Tasks {
         row.check(base, &zone)?;
         let now = system::unix_time() as i64;
         // Only the dedicated confirmation endpoint can request a manual reboot.
-        if row.definition.action != trigger.action() {
+        if !trigger.accepts(row.definition.action) {
             return Err(Error::Invalid("请核对任务类型和运行操作"));
         }
+        row.definition.validate_action()?;
         let (source, key) = match trigger {
             Trigger::Manual(_, key) => ("manual", key),
             Trigger::Reboot(_, key) => ("manual", Some(key)),
@@ -75,10 +76,7 @@ impl Tasks {
         let task = row.definition;
         let (status, reason) = if active {
             ("skipped", "上次运行仍在进行")
-        } else if task.action.is_some() {
-            task.validate_preset()?;
-            ("running", "")
-        } else if !self.users().contains(&task.user) {
+        } else if task.action.is_none() && !self.users().contains(&task.user) {
             if manual {
                 return Err(Error::Invalid("执行用户已不可用"));
             }
@@ -87,13 +85,14 @@ impl Tasks {
             ("running", "")
         };
         let run = sqlx::query_as::<_, Run>(
-            "INSERT INTO history.task_run (task_id,task_key,name,user,revision,trigger,started_at,status,output,request_id)
-             VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *"
+            "INSERT INTO history.task_run (task_id,task_key,name,user,action,revision,trigger,started_at,status,output,request_id)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *"
         )
         .bind(id)
         .bind(&row.task_key)
         .bind(&task.name)
         .bind(&task.user)
+        .bind(task.action)
         .bind(base)
         .bind(source)
         .bind(now)
@@ -103,7 +102,7 @@ impl Tasks {
         .fetch_optional(&mut *tx)
         .await?;
         let Some(run) = run else { return Ok(None) };
-        if status == "running" && task.action.is_none() {
+        if status == "running" && task.action != Some(Action::Reboot) {
             sqlx::query("INSERT INTO history.task_worker(run_id, definition) VALUES (?, ?)")
                 .bind(run.id)
                 .bind(Json(&task))
@@ -126,9 +125,11 @@ impl Tasks {
                 .await?;
         } else if manual || task.action.is_some() {
             let action = match (manual, task.action) {
-                (false, _) => "触发定时重启",
+                (false, Some(Action::Backup)) => "定时备份 Pug",
+                (true, Some(Action::Backup)) => "手动备份 Pug",
+                (false, Some(Action::Reboot)) => "触发定时重启",
                 (true, Some(Action::Reboot)) => "手动触发重启",
-                (true, None) => "手动运行脚本",
+                (_, None) => "手动运行脚本",
             };
             let detail = format!("任务 #{id} {}, 运行 #{}", task.name, run.id);
             actor

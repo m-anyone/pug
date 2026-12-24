@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection};
 
-use super::{Error, Result, Tasks, runner::Outcome};
+use super::{Action, Error, Result, Tasks, runner::Outcome};
 
 const PER_TASK: i64 = 100;
 
 // Polling endpoints intentionally select only metadata. Load the bounded
 // stdout/stderr transcript on demand when the user expands a single row.
-const FIELDS: &str = "id, task_id, name, user, trigger, started_at, duration_ms, status, exit_code";
+const FIELDS: &str =
+    "id, task_id, name, user, action, trigger, started_at, duration_ms, status, exit_code";
 
 // Apply ownership checks before ordering or limiting results.
 // The same host can retain history from a different portable database.
@@ -24,6 +25,8 @@ pub(crate) struct Run {
     pub task_id: i64,
     pub name: String,
     pub user: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
     pub trigger: String,
     pub started_at: i64,
     pub duration_ms: Option<i64>,
