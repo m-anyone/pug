@@ -12,7 +12,7 @@ import { intercept, type NavigationGuard } from '../src/app/navigation.ts';
 test('the icon rail and full drawer share all labelled links in order', () => {
   assert.deepEqual(pages.map(({ to, label }) => [to, label]), [
     ['/', '状态'], ['/network', '网络'], ['/tasks', '定时任务'],
-    ['/system', '系统'], ['/logs', '日志'], ['/settings', '设置'],
+    ['/logs', '日志'], ['/system', '系统'], ['/settings', '设置'],
   ]);
   assert.equal(new Set(pages.map(({ icon }) => icon)).size, pages.length);
 });
@@ -34,6 +34,7 @@ test('a restored session shows a labelled logout button below the links without 
     createElement(QueryClientProvider, { client }, router)));
   const sidebar = html.match(/<aside\b.*?<\/aside>/s)?.[0];
   assert.ok(sidebar);
+  assert.match(sidebar, /aria-label="日志".*aria-label="系统"/s);
   assert.doesNotMatch(sidebar, /restored-admin|lucide-user-round/);
   assert.match(sidebar, /<\/nav>.*<button[^>]*aria-label="退出登录"[^>]*>.*<\/svg>退出登录<\/button>/s);
 });
