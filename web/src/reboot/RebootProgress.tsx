@@ -35,7 +35,7 @@ export function RebootProgress({ started, accepted, dismiss, fallback }: {
       ) : (
         <Stack gap="md">
           <Text size="sm" role="status">
-            {recovered ? '主机已重新启动.' : '暂时无法确认重启结果, 请检查主机连接, 并在"系统"页查看"开关机记录".'}
+            {recovered ? '主机已重新启动.' : '暂时无法确认重启结果, 请检查主机连接, 并在"日志"页查看"开关机记录".'}
           </Text>
           <Group justify="end"><Button variant="default" onClick={dismiss}>知道了</Button></Group>
         </Stack>

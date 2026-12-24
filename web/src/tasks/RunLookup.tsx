@@ -36,7 +36,7 @@ export function RunLookup({ command, timezone, dismiss, initial }: {
             </Group>
             <Text size="sm">开始时间 {localTime(run.startedAt, timezone)} ({timezone})</Text>
             {reboot && <Text size="sm">{run.status === 'success'
-              ? '系统已受理重启请求. 请在"系统"页的"开关机记录"中核对.'
+              ? '系统已受理重启请求. 请在"日志"页的"开关机记录"中核对.'
               : run.output || '请在最近运行中查看本次重启的详细结果.'}</Text>}
           </Stack>
         ) : lookup.isPending ? (

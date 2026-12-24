@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { clockDuration, powerCycles } from '../src/reboot/cycles.ts';
+import { clockDuration, powerCycles } from '../src/logs/cycles.ts';
 
 const host = { timezone: 'UTC', time: 1200, uptime: 300 };
 const boot = (time: number) => ({ kind: 'boot' as const, time });

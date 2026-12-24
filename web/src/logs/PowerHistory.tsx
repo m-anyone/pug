@@ -1,13 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
-import { Button, Group } from '@mantine/core';
-import { History as HistoryIcon, RefreshCw } from 'lucide-react';
-import { request } from '../api/client';
-import { Failure, Pending } from '../shared/Feedback';
 import { localTime } from '../shared/format';
-import shared from '../shared/shared.module.css';
 import { clockDuration, powerCycles, type HistoryData } from './cycles';
 import { useClock } from '../shared/useClock';
-import styles from './history.module.css';
+import styles from './power.module.css';
 
 function LiveDuration({ seconds, updatedAt }: { seconds: number; updatedAt: number }) {
   // Only the current row ticks. Anchor the counter to the latest server sample.
@@ -20,9 +14,9 @@ function Timestamp({ time, timezone }: { time: number | null; timezone: string }
   );
 }
 
-function Cycles({ data, updatedAt }: { data: HistoryData; updatedAt: number }) {
+export function PowerHistory({ data, updatedAt }: { data: HistoryData; updatedAt: number }) {
   const cycles = powerCycles(data);
-  if (!cycles.length) return <p className={styles.empty}>暂无开关机记录</p>;
+  if (!cycles.length) return <p role="status" className={styles.empty}>暂无开关机记录</p>;
   return (
     <div className={styles.list}>
       <table aria-label="最近开关机记录">
@@ -48,28 +42,5 @@ function Cycles({ data, updatedAt }: { data: HistoryData; updatedAt: number }) {
         </tbody>
       </table>
     </div>
-  );
-}
-
-export function History() {
-  const history = useQuery({
-    queryKey: ['reboot-history'],
-    queryFn: ({ signal }) => request<HistoryData>('reboot/history', 'GET', undefined, signal),
-    gcTime: 0,
-  });
-  return (
-    <section className={`${shared.panel} ${styles.history}`}>
-      <Group justify="space-between" wrap="nowrap" gap="sm" mb="md">
-        <div className={styles.heading}>
-          <h2><HistoryIcon size={18} />最近开关机记录</h2>
-          <span className={styles.muted}>{history.data?.timezone}</span>
-        </div>
-        <Button size="xs" miw="max-content" variant="default" leftSection={<RefreshCw size={14} />}
-          loading={history.isFetching} onClick={() => history.refetch()}>刷新</Button>
-      </Group>
-      {history.isPending && <Pending />}
-      {history.error && <Failure error={history.error} />}
-      {history.data && <Cycles data={history.data} updatedAt={history.dataUpdatedAt} />}
-    </section>
   );
 }

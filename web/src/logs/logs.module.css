@@ -1,0 +1,12 @@
+.panel {
+  composes: panel from '../shared/shared.module.css';
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.panel [role="tab"] { padding-inline: 12px; font-weight: 600; color: var(--muted); }
+.panel [role="tab"][aria-selected="true"] { color: var(--brand); }
+@container (max-width: 18rem) {
+  .panel [role="tab"] { padding-inline: 7px; font-size: 13px; }
+}
+.muted { color: var(--muted); font-size: 13px; }

@@ -5,7 +5,6 @@ import { Check, Clock3, Globe2, Server } from 'lucide-react';
 import { request } from '../api/client';
 import type { SystemInfo, Preferences } from '../api/types';
 import { useClock } from '../shared/useClock';
-import { History } from '../reboot/History';
 import { RebootNow } from '../reboot/RebootNow';
 import { Failure, Pending } from '../shared/Feedback';
 import { localTime } from '../shared/format';
@@ -94,10 +93,7 @@ export default function System() {
       <div className={shared.pageHeader}><h1>系统</h1><RebootNow /></div>
       {system.isPending && <Pending />}
       {system.error && <Failure error={system.error} retry={system.refetch} />}
-      {system.data && <Stack>
-        <SystemForm data={system.data} updatedAt={system.dataUpdatedAt} />
-        <History />
-      </Stack>}
+      {system.data && <SystemForm data={system.data} updatedAt={system.dataUpdatedAt} />}
     </div>
   );
 }

@@ -168,6 +168,7 @@ async fn spa_and_api_routes_stay_separate() -> Result<()> {
     for path in [
         "/",
         "/login",
+        "/logs",
         "/network",
         "/tasks",
         "/reboot",
@@ -274,6 +275,7 @@ async fn subpath_scopes_the_panel_api_and_session() -> Result<()> {
             "/ops/pug/reboot",
             "/ops/pug/settings",
             "/ops/pug/login",
+            "/ops/pug/logs",
             "/ops/pug/system",
         ] {
             let response = call(&app, path, "GET", Value::Null, "").await;
