@@ -10,6 +10,7 @@ use crate::{
 #[derive(FromRow)]
 pub(super) struct Record {
     pub id: i64,
+    pub task_key: String,
     pub version: i64,
     pub saved_minute: i64,
     #[sqlx(json)]
@@ -38,7 +39,7 @@ impl Record {
 
     // A change of timezone changes the meaning of every wall-clock plan.
     pub fn revision(&self, timezone: &str) -> String {
-        revision(self.id, self.version, timezone)
+        revision(&self.task_key, self.version, timezone)
     }
 
     pub fn check(&self, base: &str, zone: &str) -> Result<()> {
@@ -65,7 +66,7 @@ impl Tasks {
         // Omit script bytes from the polling response and fetch all last results at once.
         let mut tx = self.db.begin().await?;
         let records = sqlx::query_as::<_, Record>(
-            "SELECT id,version,saved_minute,json_set(definition,'$.code','') AS definition
+            "SELECT id,task_key,version,saved_minute,json_set(definition,'$.code','') AS definition
              FROM task ORDER BY id DESC",
         )
         .fetch_all(&mut *tx)
@@ -192,8 +193,8 @@ impl Tasks {
     }
 }
 
-pub(super) fn revision(id: i64, version: i64, zone: &str) -> String {
-    format!("{id}-{version}-{zone}")
+pub(super) fn revision(task_key: &str, version: i64, zone: &str) -> String {
+    format!("{task_key}-{version}-{zone}")
 }
 
 // Disable schedules on uninstall while retaining the scripts for review.

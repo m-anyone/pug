@@ -4,12 +4,12 @@ use super::*;
 async fn seed_runs(tasks: &Tasks, id: i64, count: i64, status: &str) -> anyhow::Result<i64> {
     let rows = sqlx::query(
         "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?)
-         INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status)
-         SELECT ?,'history','pug-task','old','scheduled',n*60,? FROM seq",
+         INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status)
+         SELECT id,task_key,'history','pug-task','old','scheduled',n*60,? FROM seq,main.task WHERE id=?",
     )
     .bind(count)
-    .bind(id)
     .bind(status)
+    .bind(id)
     .execute(&tasks.db)
     .await?;
     Ok(rows.last_insert_rowid())

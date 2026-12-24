@@ -37,17 +37,17 @@ impl Tasks {
         let zone = system::local_timezone();
         // Only scheduled tasks need a minute check. Manual runs read the saved
         // definition directly, including after a restore with no plans field.
-        let rows = sqlx::query_as::<_, (i64, i64, Json<Vec<Plan>>, bool)>(
-            "SELECT id,version,json_extract(definition,'$.plans'),
+        let rows = sqlx::query_as::<_, (i64, String, i64, Json<Vec<Plan>>, bool)>(
+            "SELECT id,task_key,version,json_extract(definition,'$.plans'),
                     json_extract(definition,'$.action') IS 'reboot' FROM task
              WHERE json_array_length(definition,'$.plans') > 0",
         )
         .fetch_all(&self.db)
         .await?;
-        for (id, version, plans, reboot) in rows {
+        for (id, key, version, plans, reboot) in rows {
             match schedule::due(&plans, &zone, now) {
                 Ok(true) => {
-                    let base = revision(id, version, &zone);
+                    let base = revision(&key, version, &zone);
                     let trigger = Trigger::Scheduled(now, reboot.then_some(Action::Reboot));
                     if let Err(err) = self.dispatch(id, &base, trigger).await {
                         tracing::warn!(id, ?err, "Scheduled task could not start");

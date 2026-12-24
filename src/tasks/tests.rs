@@ -240,7 +240,7 @@ async fn check_scheduled_script(user: &str, code: &str, expected: &str) -> anyho
         .await?;
     // This binary is the Rust test harness. Use the real worker against the
     // fixture history, keeping the installed CLI and production DB isolated.
-    let base = store::revision(id, 1, &zone);
+    let base = tasks.get(id).await?.revision;
     let (claimed, _) = tasks
         .claim(id, &base, Trigger::Scheduled(now, None))
         .await?

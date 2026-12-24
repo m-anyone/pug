@@ -3,6 +3,7 @@ PRAGMA history.journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS history.task_run (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL,
+    task_key TEXT NOT NULL,
     name TEXT NOT NULL,
     user TEXT NOT NULL,
     revision TEXT NOT NULL,
@@ -12,11 +13,13 @@ CREATE TABLE IF NOT EXISTS history.task_run (
     status TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed', 'timeout', 'skipped', 'interrupted')),
     exit_code INTEGER,
     output TEXT NOT NULL DEFAULT '',
-    request_id TEXT UNIQUE
+    request_id TEXT,
+    UNIQUE (task_key, request_id)
 );
-CREATE INDEX IF NOT EXISTS history.task_history ON task_run(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS history.task_history ON task_run(task_key, id DESC);
+-- The systemd script unit is named by its numeric ID on this host.
 CREATE UNIQUE INDEX IF NOT EXISTS history.task_running ON task_run(task_id) WHERE status = 'running';
-CREATE UNIQUE INDEX IF NOT EXISTS history.task_minute ON task_run(task_id, started_at / 60) WHERE trigger = 'scheduled';
+CREATE UNIQUE INDEX IF NOT EXISTS history.task_minute ON task_run(task_key, started_at / 60) WHERE trigger = 'scheduled';
 
 -- Freeze the authorized definition until a single worker takes it.
 CREATE TABLE IF NOT EXISTS history.task_worker (

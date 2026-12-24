@@ -9,8 +9,8 @@ async fn restore_attaches_the_same_local_history_to_every_connection() -> Result
     db.initialize().await?;
     sqlx::query(
         "INSERT INTO history.task_run
-         (task_id,name,user,revision,trigger,started_at,status,exit_code,output,request_id)
-         VALUES(1,'report','pug-task','r1','manual',100,'success',0,'local output','request')",
+         (task_id,task_key,name,user,revision,trigger,started_at,status,exit_code,output,request_id)
+         VALUES(1,'local','report','pug-task','r1','manual',100,'success',0,'local output','request')",
     )
     .execute(db.pool())
     .await?;

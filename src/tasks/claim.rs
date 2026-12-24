@@ -63,7 +63,7 @@ impl Tasks {
             }
         };
         if let Some(key) = key
-            && let Some(run) = Run::retry(&mut tx, key, base).await?
+            && let Some(run) = Run::retry(&mut tx, &row.task_key, key, base).await?
         {
             return Ok(Some((run, false)));
         }
@@ -87,10 +87,11 @@ impl Tasks {
             ("running", "")
         };
         let run = sqlx::query_as::<_, Run>(
-            "INSERT INTO history.task_run (task_id,name,user,revision,trigger,started_at,status,output,request_id)
-             VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *"
+            "INSERT INTO history.task_run (task_id,task_key,name,user,revision,trigger,started_at,status,output,request_id)
+             VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *"
         )
         .bind(id)
+        .bind(&row.task_key)
         .bind(&task.name)
         .bind(&task.user)
         .bind(base)
@@ -134,7 +135,7 @@ impl Tasks {
                 .write(&mut tx, Category::Tasks, Outcome::Info, action, &detail)
                 .await?;
         }
-        Run::prune(&mut tx, id).await?;
+        Run::prune(&mut tx, &row.task_key).await?;
         tx.commit().await?;
         Ok(Some((run, status == "running")))
     }

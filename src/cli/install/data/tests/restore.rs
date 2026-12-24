@@ -91,11 +91,12 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     tasks.delete(&token, removed.id, &removed.revision).await?;
 
     sqlx::query(
-        "INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,output)
-         VALUES(?, 'backup', 'root', ?, 'manual', 60, 'success', 'source-only output')",
+        "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,output)
+         SELECT id,task_key,'backup','root',?,'manual',60,'success','source-only output'
+         FROM main.task WHERE id=?",
     )
-    .bind(saved.id)
     .bind(&saved.revision)
+    .bind(saved.id)
     .execute(db.pool())
     .await?;
     assert_eq!(tasks.history(None).await?.len(), 1);

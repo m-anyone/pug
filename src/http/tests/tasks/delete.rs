@@ -1,15 +1,22 @@
 use super::*;
 
 // Seed completed runs directly so this HTTP test can run on hosts without systemd.
-async fn record_run(db: &Accounts, task: &Value, output: &str) -> Result<String> {
+async fn record_run(
+    db: &Accounts,
+    task: &Value,
+    output: &str,
+    request: Option<&str>,
+) -> Result<String> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,output)
-         VALUES (?,?,'pug-task',?,'manual',unixepoch(),'success',?) RETURNING id",
+        "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,output,request_id)
+         SELECT id,task_key,?2,'pug-task',?3,'manual',unixepoch(),'success',?4,?5
+         FROM main.task WHERE id=?1 RETURNING id",
     )
     .bind(task["id"].as_i64().unwrap())
     .bind(task["name"].as_str().unwrap())
     .bind(task["revision"].as_str().unwrap())
     .bind(output)
+    .bind(request)
     .fetch_one(db.pool())
     .await?;
     Ok(format!("/api/tasks/runs/{id}"))
@@ -35,13 +42,13 @@ async fn deleting_a_task_removes_only_its_runs_across_all_revisions() -> Result<
     let root = "/api/tasks";
     let first = response_json(call(&app, root, "POST", body.clone(), cookie).await).await?;
     let other = response_json(call(&app, root, "POST", body.clone(), cookie).await).await?;
-    let old_run = record_run(&db, &first, "old").await?;
-    let other_run = record_run(&db, &other, "keep").await?;
+    let old_run = record_run(&db, &first, "old", None).await?;
+    let other_run = record_run(&db, &other, "keep", None).await?;
     let task = format!("{root}/{}", first["id"]);
     body["revision"] = first["revision"].clone();
     body["task"]["code"] = json!("echo updated");
     let current = response_json(call(&app, &task, "PUT", body, cookie).await).await?;
-    let new_run = record_run(&db, &current, "new").await?;
+    let new_run = record_run(&db, &current, "new", None).await?;
     let overview = "/api/tasks/runs";
     let history = format!("{overview}?taskId={}", first["id"]);
     let other_history = format!("{overview}?taskId={}", other["id"]);

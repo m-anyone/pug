@@ -14,14 +14,14 @@ async fn restore_manual_run_lookup_requires_a_session_and_matching_request() -> 
     let path = format!("{endpoint}?requestId={REQUEST}");
 
     // Both tasks exist and share a name. Only task 1 has a matching manual run.
-    sqlx::query("INSERT INTO main.task(id,definition) VALUES (1,?1),(2,?1)")
-        .bind(task_body()["task"].to_string())
-        .execute(db.pool())
-        .await?;
+    seed_pair(&db).await?;
     sqlx::query(
-        "INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,request_id)
-         VALUES (1,'原任务','pug-task','v1','manual',60,'running',?),
-                (1,'原任务','pug-task','v1','scheduled',120,'skipped',?)",
+        "WITH runs(origin,started,status,key) AS (
+             VALUES ('manual',60,'running',?), ('scheduled',120,'skipped',?)
+         )
+         INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,request_id)
+         SELECT t.id,t.task_key,'原任务','pug-task','v1',r.origin,r.started,r.status,r.key
+         FROM main.task t CROSS JOIN runs r WHERE t.id=1",
     )
     .bind(REQUEST)
     .bind(SCHEDULED)
@@ -81,8 +81,9 @@ async fn restore_manual_run_lookup_returns_the_original_result_after_an_edit() -
     let lookup = format!("{endpoint}/run?requestId={REQUEST}");
     // Seed the worker's record directly so this test is independent of systemd.
     let run: i64 = sqlx::query_scalar(
-        "INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,request_id)
-         VALUES (?,'原任务','pug-task',?,'manual',60,'running',?) RETURNING id",
+        "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,request_id)
+         SELECT id,task_key,'原任务','pug-task',?2,'manual',60,'running',?3
+         FROM main.task WHERE id=?1 RETURNING id",
     )
     .bind(id)
     .bind(task["revision"].as_str().unwrap())
@@ -104,8 +105,9 @@ async fn restore_manual_run_lookup_returns_the_original_result_after_an_edit() -
     let current = response_json(call(&app, &endpoint, "PUT", body, &cookie).await).await?;
     assert_ne!(current["revision"], task["revision"]);
     sqlx::query(
-        "INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,exit_code)
-         VALUES (?,'新任务','pug-task',?,'manual',120,'success',0)",
+        "INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,exit_code)
+         SELECT id,task_key,'新任务','pug-task',?2,'manual',120,'success',0
+         FROM main.task WHERE id=?1",
     )
     .bind(id)
     .bind(current["revision"].as_str().unwrap())

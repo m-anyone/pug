@@ -15,6 +15,15 @@ fn task_body() -> Value {
         "task":{"name":"原任务","code":"exit 7","interpreter":"sh","timeout":1,"user":"pug-task"}})
 }
 
+async fn seed_pair(db: &Accounts) -> Result<()> {
+    // Let SQLite assign a distinct task key to each copy of the same script.
+    sqlx::query("INSERT INTO main.task(id,definition) VALUES (1,?1),(2,?1)")
+        .bind(task_body()["task"].to_string())
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn task_writes_require_a_session() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -44,10 +53,12 @@ async fn task_history_exposes_the_full_retained_set_and_a_short_overview() -> Re
     let (name, password) = db.initialize().await?.unwrap();
     let cookie = format!("pug_session={}", db.login(&name, password).await?.unwrap());
     // Interleave two tasks so filtering after the limit would lose half the rows.
+    seed_pair(&db).await?;
     sqlx::query(
         "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<200)
-         INSERT INTO history.task_run(task_id,name,user,revision,trigger,started_at,status,output)
-         SELECT 1+n%2,'example','pug-task','old','manual',n,'success','log' FROM seq",
+         INSERT INTO history.task_run(task_id,task_key,name,user,revision,trigger,started_at,status,output)
+         SELECT t.id,t.task_key,'原任务','pug-task','old','manual',n,'success','log'
+         FROM seq JOIN main.task t ON t.id=1+n%2 ORDER BY n",
     )
     .execute(db.pool())
     .await?;
