@@ -1,9 +1,10 @@
-import { ActionIcon, Button, Group, Tooltip } from '@mantine/core';
-import { List, Pencil, Play, Trash2 } from 'lucide-react';
+import { ActionIcon, Group, Tooltip } from '@mantine/core';
+import { List, Pencil, Trash2 } from 'lucide-react';
 import { localTime } from '../shared/format';
 import shared from '../shared/shared.module.css';
 import { HostTime } from './HostTime';
 import { describe } from './plans';
+import { RunButton } from './RunButton';
 import { RunStatus } from './RunStatus';
 import type { Snapshot, Summary } from './types';
 import styles from './table.module.css';
@@ -30,14 +31,13 @@ export function TaskList({ snapshot, updatedAt, edit, run, remove, loading }: {
             <tbody>{tasks.map(task => {
               const enabled = task.plans.filter(p => p.enabled);
               const running = task.last?.status === 'running';
-              const unavailable = !snapshot.users.includes(task.user);
-              const runLabel = running ? '运行中' : '立即运行';
+              const unavailable = !task.action && !snapshot.users.includes(task.user);
               return (
                 <tr key={task.id}>
                   <td data-label="任务名称">
                     <div>
                       <button className={styles.name} disabled={!!loading} onClick={() => edit(task)}>{task.name}</button>
-                      <div className={styles.muted}>{task.user} · {task.interpreter}</div>
+                      <div className={styles.muted}>{task.action ? '预设 · 重启主机' : `${task.user} · ${task.interpreter}`}</div>
                     </div>
                   </td>
                   <td data-label="运行计划">
@@ -49,11 +49,7 @@ export function TaskList({ snapshot, updatedAt, edit, run, remove, loading }: {
                   <td data-label="最近结果"><RunStatus run={task.last} /></td>
                   <td data-label="操作">
                     <Group justify="end" wrap="nowrap" gap={0}>
-                      <Button variant="light" size="xs" mr={4} leftSection={<Play size={14} />}
-                        aria-label={`${runLabel} ${task.name}`} title={unavailable ? '执行用户已不可用' : undefined}
-                        disabled={running || unavailable || !!loading} onClick={() => run(task)}>
-                        {runLabel}
-                      </Button>
+                      <RunButton task={task} run={run} compact disabled={!!loading} unavailable={unavailable} />
                       <Tooltip label="编辑">
                         <ActionIcon variant="subtle" size="lg" color="gray" aria-label={`编辑 ${task.name}`}
                           loading={loading === task.id} disabled={!!loading} onClick={() => edit(task)}><Pencil size={16} /></ActionIcon>

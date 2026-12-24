@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { ApiError, request } from './client.ts';
 
-type Endpoint = 'system' | 'reboot';
+type Endpoint = 'system';
 
 // A 409 updates only the server snapshot. Each editor keeps its original draft
 // until the user explicitly chooses how to reconcile the two versions.

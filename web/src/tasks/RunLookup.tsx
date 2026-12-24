@@ -4,9 +4,11 @@ import { Failure } from '../shared/Feedback';
 import { localTime } from '../shared/format';
 import { lookupRun, type Command } from './api';
 import { RunStatus } from './RunStatus';
+import type { Run } from './types';
 
-export function RunLookup({ command, timezone, dismiss }: {
+export function RunLookup({ command, timezone, dismiss, initial }: {
   command: Extract<Command, { kind: 'run' }>;
+  initial?: Run;
   timezone: string;
   dismiss: () => void;
 }) {
@@ -19,7 +21,8 @@ export function RunLookup({ command, timezone, dismiss }: {
       void client.invalidateQueries({ queryKey: ['task-runs'] });
     },
   });
-  const run = lookup.data;
+  const run = lookup.isIdle ? initial : lookup.data;
+  const reboot = command.task.action === 'reboot';
 
   return (
     <Modal opened centered title="本次运行结果" onClose={dismiss} closeButtonProps={{ 'aria-label': '关闭' }}>
@@ -32,12 +35,15 @@ export function RunLookup({ command, timezone, dismiss }: {
               {run.exitCode != null && <Text size="sm">退出码 {run.exitCode}</Text>}
             </Group>
             <Text size="sm">开始时间 {localTime(run.startedAt, timezone)} ({timezone})</Text>
+            {reboot && <Text size="sm">{run.status === 'success'
+              ? '系统已受理重启请求. 请在"系统"页的"开关机记录"中核对.'
+              : run.output || '请在最近运行中查看本次重启的详细结果.'}</Text>}
           </Stack>
         ) : lookup.isPending ? (
           <Text size="sm" role="status">正在查询本次运行记录...</Text>
         ) : lookup.error ? <Failure error={lookup.error} /> : (
           <Alert color="orange" role="alert">
-            {run === null
+            {reboot ? '暂时无法确认重启结果. 请检查主机连接并查询本次运行记录.' : run === null
               ? '暂未查到本次运行记录. 脚本可能已执行, 请稍后再查, 或核对执行结果后再决定是否重新运行.'
               : '暂时无法确认脚本是否已启动. 请查询本次运行记录.'}
           </Alert>

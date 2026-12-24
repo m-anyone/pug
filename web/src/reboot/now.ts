@@ -38,7 +38,7 @@ export function watchReboot(started: number, report: (restarted: boolean) => voi
     if (performance.now() >= expires) return finish(false);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(interval)]);
     try {
-      const { uptime } = await request<{ uptime: number | null }>('reboot', 'GET', undefined, signal);
+      const { uptime } = await request<{ uptime: number | null }>('reboot/history', 'GET', undefined, signal);
       const elapsed = performance.now() - started;
       if (!signal.aborted && elapsed < deadline && typeof uptime === 'number' &&
           Number.isSafeInteger(uptime) && uptime >= 0 && uptime * 1000 <= elapsed) {

@@ -35,8 +35,11 @@ export async function lookupRun({ task, requestId }: Extract<Command, { kind: 'r
 export async function execute(input: Command) {
   const signal = AbortSignal.timeout(30_000);
   if (input.kind === 'run') {
-    const run = await request<Run>(`tasks/${input.task.id}/run`, 'POST',
-      { revision: input.task.revision, requestId: input.requestId }, signal);
+    const { id, action, revision } = input.task;
+    const body = { revision, requestId: input.requestId };
+    const run = action === 'reboot'
+      ? await request<Run>(`tasks/${id}/reboot`, 'POST', { ...body, confirm: true }, signal)
+      : await request<Run>(`tasks/${id}/run`, 'POST', body, signal);
     return { kind: 'run', run } as const;
   }
   if (input.kind === 'delete') {
@@ -60,7 +63,7 @@ export async function execute(input: Command) {
   } catch (error) {
     if (!uncertain(error) && !(error instanceof ApiError && error.status === 409)) throw error;
     // A lost response may follow a successful commit. Only a full readback
-    // in the original time zone can identify that exact script and its rules.
+    // in the original time zone can identify that exact task and its rules.
     const task = await readTask(base.id).catch(() => null);
     if (task?.timezone === timezone && sameTask(task, body.task)) return { kind: 'save', task } as const;
     throw error;
@@ -69,6 +72,8 @@ export async function execute(input: Command) {
 
 // Never leave script text in the polling cache when returning to the list.
 export function summary(task: Task): Summary {
-  const { code: _code, timezone: _timezone, ...item } = task;
-  return item;
+  const { timezone: _timezone, ...item } = task;
+  if (item.action) return item;
+  const { code: _code, ...script } = item;
+  return script;
 }

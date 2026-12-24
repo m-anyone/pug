@@ -21,7 +21,7 @@ function Output({ run }: { run: Run }) {
   const { user, exitCode, output: text } = output.data;
   return (
     <div className={styles.output}>
-      <div className={styles.muted}>{user} · 退出码 {exitCode ?? '-'}</div>
+      <div className={styles.muted}>{user ? `${user} · 退出码 ${exitCode ?? '-'}` : '预设 · 重启主机'}</div>
       <pre>{text || '暂无输出'}</pre>
     </div>
   );

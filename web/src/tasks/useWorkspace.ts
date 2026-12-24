@@ -7,7 +7,7 @@ import { changed, edit, type Draft } from './form';
 import { clearTaskHistory } from './historyCache';
 import type { Snapshot, Summary, Task } from './types';
 
-type Destination = 'new' | 'list' | 'restore' | { to: string };
+type Destination = 'new' | 'reboot' | 'list' | 'restore' | { to: string };
 
 export function useWorkspace(snapshot: Snapshot) {
   const client = useQueryClient();
@@ -61,7 +61,7 @@ export function useWorkspace(snapshot: Snapshot) {
     if (!draft) return;
     const latest = snapshot.tasks.find(task => task.id === draft.base?.id);
     if (latest) select(latest, keep);
-    else setDraft({ ...edit(snapshot), fields: draft.fields });
+    else setDraft({ ...edit(snapshot, draft.fields.action), fields: draft.fields });
   }
 
   function go(where: Destination, confirmed = false) {
@@ -73,6 +73,7 @@ export function useWorkspace(snapshot: Snapshot) {
     }
     load.reset();
     if (where === 'restore' && draft) setDraft({ ...draft, fields: draft.initial });
+    else if (where === 'reboot') setDraft(edit(snapshot, 'reboot'));
     else setDraft(where === 'new' ? edit(snapshot) : null);
     window.scrollTo(0, 0);
   }

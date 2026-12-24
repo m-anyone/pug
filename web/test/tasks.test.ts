@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '../src/api/client.ts';
 import { execute, lookupRun, requestId, summary, uncertain, type Command } from '../src/tasks/api.ts';
-import { changed, definition, edit, problem, stale } from '../src/tasks/form.ts';
+import { changed, definition, edit, problem, stale, type Fields } from '../src/tasks/form.ts';
 import { clearTaskHistory } from '../src/tasks/historyCache.ts';
-import type { Snapshot, Task } from '../src/tasks/types.ts';
+import type { Definition, Snapshot, Task } from '../src/tasks/types.ts';
 
 const task: Task = {
   id: 1, name: '检查磁盘', user: 'pug-task', interpreter: 'bash', code: 'df -h', timeout: 10,
@@ -14,8 +14,14 @@ const task: Task = {
 };
 const snapshot: Snapshot = { time: 120, timezone: 'UTC', users: ['pug-task'], tasks: [summary(task)] };
 
+function scriptUser(settings: Definition | Fields) {
+  assert.ok(!settings.action);
+  return settings.user;
+}
+
 test('manual drafts respect account, name, timeout and UTF-8 byte limits', () => {
   const draft = edit(snapshot);
+  assert.ok(!draft.fields.action);
   assert.deepEqual(draft.fields.plans, []);
   assert.equal(draft.fields.user, 'pug-task');
   assert.ok(!changed(draft));
@@ -53,16 +59,17 @@ test('clearing the last schedule saves a manual task before an explicit run', as
 test('new tasks use the first available account, restored tasks keep their saved user', () => {
   const granted = { ...snapshot, users: ['root', 'backup', 'pug-task'] };
   const draft = edit(granted);
+  assert.ok(!draft.fields.action);
   assert.equal(draft.fields.user, 'root');
-  assert.equal(edit({ ...snapshot, users: ['backup', 'root', 'pug-task'] }).fields.user, 'backup');
-  assert.equal(edit({ ...snapshot, users: [] }).fields.user, '');
-  assert.equal(edit(granted, task).fields.user, 'pug-task');
+  assert.equal(scriptUser(edit({ ...snapshot, users: ['backup', 'root', 'pug-task'] }).fields), 'backup');
+  assert.equal(scriptUser(edit({ ...snapshot, users: [] }).fields), '');
+  assert.equal(scriptUser(edit(granted, task).fields), 'pug-task');
   const fields = { ...draft.fields, name: task.name, code: task.code };
   assert.equal(problem(fields, granted.users), null);
-  assert.equal(definition(fields).user, 'root');
+  assert.equal(scriptUser(definition(fields)), 'root');
 
   const restored = edit(snapshot, { ...task, user: 'root' });
-  assert.equal(restored.fields.user, 'root');
+  assert.equal(scriptUser(restored.fields), 'root');
   assert.ok(problem(restored.fields, snapshot.users));
   assert.equal(problem(restored.fields, granted.users), null);
 });
@@ -73,6 +80,7 @@ test('drafts retain the original revision and timezone across external edits and
   assert.equal(changed(draft), false);
   const changedCode = { ...draft, fields: { ...draft.fields, code: 'df -i' } };
   assert.equal(changed(changedCode), true);
+  assert.ok(!changedCode.base?.action);
   assert.equal(changedCode.base?.code, 'df -h');
   assert.equal(stale(changedCode, task, 'UTC'), false);
   assert.equal(stale(changedCode, { ...summary(task), revision: '2' }, 'UTC'), true);
@@ -84,6 +92,7 @@ test('drafts retain the original revision and timezone across external edits and
 test('creation retries keep the original request ID', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(task));
   const draft = edit(snapshot);
+  assert.ok(!draft.fields.action);
   draft.fields = { ...draft.fields, name: '手动任务', code: 'pwd' };
   const create: Command = { kind: 'save', draft, requestId: requestId() };
   fetch.mock.mockImplementationOnce(async () => { throw new TypeError('connection reset'); });
@@ -128,6 +137,7 @@ test('lost manual responses can be checked repeatedly with read-only requests', 
 test('ambiguous updates only accept a full match, including timezone and plan status', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(task));
   const draft = edit(snapshot, task);
+  assert.ok(!draft.fields.action);
   draft.fields = { ...draft.fields, code: 'pwd' };
   const save: Command = { kind: 'save', draft, requestId: requestId() };
   const saved = { ...task, code: 'pwd', revision: 'r2' };

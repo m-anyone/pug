@@ -33,7 +33,7 @@ test('a lost POST response triggers only GET probes until a fresh boot is observ
   await tick(120_000);
   assert.equal(result.mock.callCount(), 1);
   const requests = api.mock.calls.map(({ arguments: [url, options] }) => [url, options?.method]);
-  assert.deepEqual(requests, [['/api/reboot/now', 'POST'], ...Array(9).fill(['/api/reboot', 'GET'])]);
+  assert.deepEqual(requests, [['/api/reboot/now', 'POST'], ...Array(9).fill(['/api/reboot/history', 'GET'])]);
 });
 
 for (const reason of ['deadline', 'unmount']) {

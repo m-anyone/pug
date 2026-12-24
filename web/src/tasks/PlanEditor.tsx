@@ -53,7 +53,7 @@ export function PlanEditor({ rules, edit, preview, snapshot, updatedAt }: {
       {!rules.length && (
         <div className={styles.empty}>
           <Text fw={600} size="sm">仅手动运行</Text>
-          <Text size="sm" c="var(--muted)" mt={4}>保存任务后, 点击"立即运行"执行脚本.</Text>
+          <Text size="sm" c="var(--muted)" mt={4}>添加并启用计划后, 主机会按时执行任务.</Text>
         </div>
       )}
       {rules.map((rule, i) => (

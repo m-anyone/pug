@@ -11,7 +11,6 @@ import styles from './app.module.css';
 const System = lazy(() => import('../system/System'));
 const Network = lazy(() => import('../network/Network'));
 const Tasks = lazy(() => import('../tasks/Tasks'));
-const Reboot = lazy(() => import('../reboot/Reboot'));
 const Settings = lazy(() => import('../settings/Settings'));
 const Login = lazy(() => import('../login/Login'));
 
@@ -49,6 +48,8 @@ export function App() {
   if (session.isError && !session.data) {
     return <div className={styles.center}><Failure error={session.error} retry={session.refetch} /></div>;
   }
+  // Resolve old bookmarks before login so the return path is also the new task list.
+  if (location.pathname === '/reboot') return <Navigate to="/tasks" replace />;
   if (!session.data) {
     if (location.pathname !== '/login') {
       return <Navigate to="/login" replace state={{ from: location.pathname }} />;
@@ -64,7 +65,6 @@ export function App() {
         <Route path="/" element={<Status />} />
         <Route path="/network" element={<Suspense fallback={<Pending />}><Network /></Suspense>} />
         <Route path="/tasks" element={<Suspense fallback={<Pending />}><Tasks /></Suspense>} />
-        <Route path="/reboot" element={<Suspense fallback={<Pending />}><Reboot /></Suspense>} />
         <Route path="/system" element={<Suspense fallback={<Pending />}><System /></Suspense>} />
         <Route path="/settings" element={
           <Suspense fallback={<Pending />}>

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Box, Button, Group, Stack } from '@mantine/core';
-import { List, Plus } from 'lucide-react';
+import { Box, Button, Group, Menu, Stack } from '@mantine/core';
+import { ChevronDown, List, Plus, Power, SquareTerminal } from 'lucide-react';
 import { request } from '../api/client';
 import { Failure, Pending } from '../shared/Feedback';
 import shared from '../shared/shared.module.css';
@@ -28,7 +28,16 @@ function Workspace({ snapshot, updatedAt }: { snapshot: Snapshot; updatedAt: num
               disabled={load.isPending}>任务列表</Button>
           )}
           {(!draft || taskId) && (
-            <Button leftSection={<Plus size={16} />} onClick={() => go('new')} disabled={load.isPending}>新建任务</Button>
+            <Menu position="bottom-end" width={168} shadow="md">
+              <Menu.Target>
+                <Button leftSection={<Plus size={16} />} rightSection={<ChevronDown size={14} />}
+                  disabled={load.isPending}>新建任务</Button>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item leftSection={<Power size={16} />} onClick={() => go('reboot')}>重启主机</Menu.Item>
+                <Menu.Item leftSection={<SquareTerminal size={16} />} onClick={() => go('new')}>自定义脚本</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
           )}
         </Group>
       </div>

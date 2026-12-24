@@ -1,8 +1,10 @@
-import { Alert, Button, Group, Text } from '@mantine/core';
-import { AlertTriangle, Play } from 'lucide-react';
+import { Alert, Button, Group, Text, TextInput } from '@mantine/core';
+import { AlertTriangle, Check, Power, SquareTerminal } from 'lucide-react';
+import { RebootWarning } from '../reboot/RebootNow';
 import shared from '../shared/shared.module.css';
 import { changed, problem, stale, type Draft, type Fields } from './form';
 import { PlanEditor } from './PlanEditor';
+import { RunButton } from './RunButton';
 import { Script } from './Script';
 import type { Snapshot, Summary } from './types';
 import { usePreview } from './usePreview';
@@ -48,26 +50,31 @@ export function Editor({ draft, snapshot, updatedAt, setDraft, refresh, cancel, 
   const dirty = changed(draft);
   const conflict = stale(draft, latest, snapshot.timezone);
   const invalid = problem(fields, snapshot.users);
-  const canSave = dirty && !invalid && !conflict && !preview.error && !preview.problem &&
+  const canSave = (!base || dirty) && !invalid && !conflict && !preview.error && !preview.problem &&
     !preview.loading && preview.timezone === snapshot.timezone;
-  const running = latest?.last?.status === 'running';
-  const patch = (values: Partial<Fields>) => setDraft({ ...draft, fields: { ...fields, ...values } });
+  const update = (values: Fields) => setDraft({ ...draft, fields: values });
   return (
     <>
       {conflict && <Conflict draft={draft} latest={latest} timezone={snapshot.timezone} refresh={refresh} />}
       <fieldset disabled={loading} className={styles.editor}>
         <section className={`${shared.panel} ${styles.script}`}>
           <div className={styles.body}>
-            <Script fields={fields} users={snapshot.users} dirty={dirty} saved={!!base} patch={patch} />
+            <Group justify="space-between" gap="xs">
+              <h2>{fields.action ? <><Power size={18} />重启主机</> : <><SquareTerminal size={18} />任务脚本</>}</h2>
+              <span role="status" className={styles.status} data-saved={!!base && !dirty}>
+                {dirty ? '待保存' : base ? <><Check size={15} />已保存</> : '新建任务'}
+              </span>
+            </Group>
+            <TextInput autoComplete="off" label="任务名称" placeholder={fields.action ? '例如 周末重启' : '例如 网站配置备份'}
+              value={fields.name} onChange={event => update({ ...fields, name: event.currentTarget.value })} />
+            {fields.action ? <RebootWarning />
+              : <Script fields={fields} users={snapshot.users} patch={values => update({ ...fields, ...values })} />}
             {invalid && (base || dirty) && (
               <Text size="sm" role="alert" c="red">{invalid}</Text>
             )}
           </div>
           <div className={styles.actions}>
-            {latest && (
-              <Button variant="default" leftSection={<Play size={15} />} disabled={dirty || conflict || running || !!invalid}
-                onClick={() => run(latest)}>{running ? '运行中' : '立即运行'}</Button>
-            )}
+            {latest && <RunButton task={latest} run={run} disabled={dirty || conflict || !!invalid || loading} />}
             <Group gap={6} ml="auto">
               {(!base || dirty) && <Button variant="subtle" onClick={cancel}>{base ? '还原' : '取消'}</Button>}
               <Button disabled={!canSave} onClick={save}>保存任务</Button>
@@ -75,7 +82,7 @@ export function Editor({ draft, snapshot, updatedAt, setDraft, refresh, cancel, 
           </div>
         </section>
         <section className={`${shared.panel} ${styles.plans}`}>
-          <PlanEditor rules={fields.plans} edit={plans => patch({ plans })} snapshot={snapshot}
+          <PlanEditor rules={fields.plans} edit={plans => update({ ...fields, plans })} snapshot={snapshot}
             preview={preview} updatedAt={updatedAt} />
         </section>
       </fieldset>

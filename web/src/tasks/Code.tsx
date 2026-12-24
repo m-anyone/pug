@@ -1,11 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { highlightScript } from './highlight';
-import type { Definition } from './types';
+import type { Script } from './types';
 import styles from './code.module.css';
 
 export function Code({ value, interpreter, change }: {
   value: string;
-  interpreter: Definition['interpreter'];
+  interpreter: Script['interpreter'];
   change: (value: string) => void;
 }) {
   const gutter = useRef<HTMLPreElement>(null);

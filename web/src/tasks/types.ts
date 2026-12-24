@@ -5,14 +5,16 @@ export const statuses = {
 };
 
 export type Plan = { kind: keyof typeof frequencies; enabled: boolean; cron: string };
-export type Definition = {
-  name: string;
+export type Script = {
+  action?: never;
   code: string;
   interpreter: keyof typeof interpreters;
   user: string;
   timeout: number;
-  plans: Plan[];
 };
+export type Preset = { action: 'reboot' };
+type Settings = { name: string; plans: Plan[] };
+export type Definition = Settings & (Script | Preset);
 
 export type Run = {
   id: number;
@@ -24,14 +26,16 @@ export type Run = {
   durationMs: number | null;
   status: keyof typeof statuses;
   exitCode: number | null;
+  output?: string;
 };
 
-export type Summary = Omit<Definition, 'code'> & {
+type Metadata = {
   id: number;
   revision: string;
   next: number[];
   last: Run | null;
 };
-export type Task = Summary & { code: string; timezone: string };
+export type Summary = Metadata & Settings & (Omit<Script, 'code'> | Preset);
+export type Task = Metadata & Definition & { timezone: string };
 export type Snapshot = { time: number; timezone: string; users: string[]; tasks: Summary[] };
 export type Preview = Pick<Snapshot, 'time' | 'timezone'> & { next: number[] };
