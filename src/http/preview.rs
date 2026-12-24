@@ -40,7 +40,7 @@ pub(crate) async fn run(wifi: bool) -> Result<()> {
         println!("Initial login saved in {}", login.display());
     }
     let network = if wifi {
-        Network::simulated(&directory.join("wifi-sim.db")).await?
+        Network::simulated(&directory.join("wifi-sim.db"), db.pool()).await?
     } else {
         Network::new(db.pool())
     };

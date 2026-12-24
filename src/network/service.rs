@@ -7,6 +7,7 @@ use super::{
     interfaces::Sampler,
     monitor::{Observation, State, event},
 };
+use crate::audit::{Actor, Category, Outcome::Info};
 use sqlx::SqlitePool;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::timeout};
@@ -22,6 +23,7 @@ struct Observers {
 #[derive(Clone)]
 pub struct Network {
     pool: SqlitePool,
+    audit: SqlitePool,
     host: Host,
     sampler: Arc<std::sync::Mutex<Sampler>>,
     // The two backends have global resources (radio switch and Netplan
@@ -37,6 +39,7 @@ impl Network {
     pub fn new(pool: &SqlitePool) -> Self {
         Self {
             pool: pool.clone(),
+            audit: pool.clone(),
             host: Host::System,
             sampler: Default::default(),
             observers: Default::default(),
@@ -44,11 +47,13 @@ impl Network {
     }
 
     #[cfg(debug_assertions)]
-    pub async fn simulated(path: &std::path::Path) -> anyhow::Result<Self> {
+    pub async fn simulated(path: &std::path::Path, audit: &SqlitePool) -> anyhow::Result<Self> {
         let (pool, sim) = super::simulation::Simulation::open(path).await?;
         Ok(Self {
+            // Keep simulated profiles isolated while reporting events to the panel.
+            pool,
             host: Host::Simulated(sim),
-            ..Self::new(&pool)
+            ..Self::new(audit)
         })
     }
 
@@ -92,8 +97,12 @@ impl Network {
         history::read(&self.pool, name, page, now()).await
     }
 
+    pub fn has_device(&self, name: &str) -> bool {
+        self.host.names().iter().any(|n| n == name)
+    }
+
     async fn selected(&self, name: &str) -> Outcome<Wifi> {
-        if !self.host.names().iter().any(|n| n == name) {
+        if !self.has_device(name) {
             return Err("请重新选择无线网卡");
         }
         let wifi = self.host.status(name).await;
@@ -135,7 +144,12 @@ impl Network {
             .map_err(|_| STORAGE)
     }
 
-    pub async fn change(&self, name: &str, action: &Action) -> Outcome<()> {
+    pub async fn change(
+        &self,
+        name: &str,
+        action: &Action,
+        target: &mut Option<String>,
+    ) -> Outcome<()> {
         // Reject invalid changes before probing a device or recording any events.
         action.validate()?;
         let mut observers = timeout(Duration::from_secs(3), self.observers.lock())
@@ -143,6 +157,19 @@ impl Network {
             .map_err(|_| BUSY)?;
         observers.generation = observers.generation.wrapping_add(1);
         let wifi = self.selected(name).await?;
+        // Resolve the profile under the mutation lock, before forget or
+        // disconnect can remove its SSID. Keep it even when the backend fails.
+        *target = match action {
+            Action::Connect { ssid, .. } => Some(ssid.clone()),
+            Action::Activate { id } | Action::Forget { id } | Action::EnableAutoConnect { id } => {
+                wifi.saved
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.ssid.clone())
+            }
+            Action::Disconnect => wifi.current.as_ref().map(|p| p.ssid.clone()),
+            Action::Radio { .. } => None,
+        };
         let mut devices = vec![wifi];
         if devices[0].backend == Backend::NetworkManager
             && matches!(action, Action::Radio { enabled: false })
@@ -181,6 +208,20 @@ impl Network {
         let events = observer.update(wifi, self.host.link(&wifi.name), now(), None);
         if state != before || !events.is_empty() {
             history::save(&self.pool, &wifi.name, &state, &events).await?;
+            // Baselines and steady samples produce no events. Manual changes
+            // and reconnect attempts are already attributed to their initiator.
+            for event in events.iter().filter(|e| e.event == "disconnected") {
+                let detail = format!("网卡 {}, 网络 {}, {}", wifi.name, event.ssid, event.reason);
+                Actor::local("系统")
+                    .record(
+                        &self.audit,
+                        Category::Network,
+                        Info,
+                        "Wi-Fi 连接中断",
+                        &detail,
+                    )
+                    .await;
+            }
         }
         Ok(state)
     }

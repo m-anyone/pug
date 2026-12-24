@@ -1,4 +1,8 @@
 use super::{Network, now};
+use crate::audit::{
+    Actor, Category,
+    Outcome::{Failure, Success},
+};
 use crate::network::{Action, history, monitor::Observation};
 use tokio::time::{self, Duration};
 
@@ -69,6 +73,23 @@ impl Network {
                 id: target.id.clone(),
             };
             let result = self.execute(wifi, &action).await;
+            let mut detail = format!("网卡 {}, 网络 {}", wifi.name, target.ssid);
+            let outcome = match result {
+                Ok(()) => Success,
+                Err(reason) => {
+                    detail.push_str(&format!(", {reason}"));
+                    Failure
+                }
+            };
+            Actor::local("系统")
+                .record(
+                    &self.audit,
+                    Category::Network,
+                    outcome,
+                    "自动重连 Wi-Fi",
+                    &detail,
+                )
+                .await;
             self.record(observer, state, wifi, &action, result, true)
                 .await?;
         }
@@ -82,12 +103,13 @@ async fn restore_simulated_drop_reconnects_but_manual_disconnect_stays_paused() 
 {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("wifi.db");
-    let service = Network::simulated(&path).await?;
+    let db = crate::auth::Accounts::open(&dir.path().join("pug.db"), true).await?;
+    let service = Network::simulated(&path, db.pool()).await?;
     service.configure("sim0", true, 1).await.unwrap();
     service.drop_link("sim0").await.unwrap();
     drop(service);
 
-    let service = Network::simulated(&path).await?;
+    let service = Network::simulated(&path, db.pool()).await?;
     // Advance the policy deadline without making the test wait for a minute.
     let due = || async {
         let mut policy = history::load(&service.pool, "sim0").await?;
@@ -104,9 +126,36 @@ async fn restore_simulated_drop_reconnects_but_manual_disconnect_stays_paused() 
     let history = service.history(Some("sim0"), 1).await?;
     assert_eq!(history.items[0].reason, "Pug 自动重连");
     assert_eq!(history.items[1].reason, "模拟掉线");
-    service.change("sim0", &Action::Disconnect).await.unwrap();
+    // Drop the carrier outside the HTTP controls. The worker observes the
+    // interruption, reconnects, and stays quiet on subsequent steady samples.
+    let super::Host::Simulated(sim) = &service.host else {
+        unreachable!()
+    };
+    sim.drop_link("sim0").await.unwrap();
+    due().await?;
+    due().await?;
+    let mut target = None;
+    service
+        .change("sim0", &Action::Disconnect, &mut target)
+        .await
+        .unwrap();
+    assert_eq!(target.as_deref(), Some("Pug-Studio"));
     due().await?;
     assert!(service.host.status("sim0").await.current.is_none());
     assert!(history::load(&service.pool, "sim0").await?.policy.paused);
+    let logs: Vec<(String, String)> = sqlx::query_as(
+        "SELECT action,result FROM history.audit_log WHERE category='network'
+         AND actor='系统' AND ip IS NULL AND detail LIKE '%sim0%Pug-Studio%' ORDER BY id",
+    )
+    .fetch_all(db.pool())
+    .await?;
+    assert_eq!(
+        logs,
+        [
+            ("自动重连 Wi-Fi".into(), "success".into()),
+            ("Wi-Fi 连接中断".into(), "info".into()),
+            ("自动重连 Wi-Fi".into(), "success".into()),
+        ]
+    );
     Ok(())
 }

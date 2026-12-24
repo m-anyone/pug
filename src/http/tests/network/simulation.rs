@@ -6,7 +6,7 @@ const HISTORY: &str = "/api/network/history";
 const SIM1_HISTORY: &str = "/api/network/history?page=1&name=sim1";
 
 async fn preview(db: &Accounts, file: &std::path::Path) -> Result<Router> {
-    let network = crate::network::Network::simulated(file).await?;
+    let network = crate::network::Network::simulated(file, db.pool()).await?;
     router_with_network(
         &Config::default(),
         db.clone(),
@@ -96,6 +96,19 @@ async fn restore_simulated_wifi_keeps_local_profiles_policy_and_history_isolated
     assert_eq!(rows(&filtered["items"]).count(), 1);
     assert_eq!(filtered["items"][0]["name"], "sim1");
     assert_eq!(filtered["items"][0]["ssid"], "Pug-Guest");
+    // Only mutations appear in the panel's log. Resolve a forgotten
+    // profile's original SSID while credentials and opaque IDs stay private.
+    let audit = read(&app, cookie, "/api/logs?category=network").await?;
+    let logs = &audit["records"];
+    assert_eq!(audit["total"], 6);
+    assert!(rows(logs).all(|row| row["actor"] == username && row["ip"] == "127.0.0.1"));
+    assert_eq!(logs[5]["result"], "failure");
+    assert!(logs[5]["detail"].as_str().unwrap().contains("Pug-Lab"));
+    assert_eq!(logs[4]["result"], "success");
+    assert_eq!(logs[3]["detail"], "网卡 sim1, 网络 Pug-Guest");
+    assert_eq!(logs[2]["detail"], "网卡 sim0, 网络 Pug-Office");
+    assert_eq!(logs[1]["detail"], "网卡 sim0, 检查间隔 3 分钟");
+    assert!(!logs.to_string().contains(forgotten["id"].as_str().unwrap()));
     drop(app);
 
     // Reuse the authenticated session across a restart and distinct device stores.
@@ -105,6 +118,7 @@ async fn restore_simulated_wifi_keeps_local_profiles_policy_and_history_isolated
     assert_eq!(read(&restarted, cookie, SIM1_HISTORY).await?, filtered);
     let contents = std::fs::read(&file)?;
     for secret in ["bad-password", "pug-wifi"] {
+        assert!(!logs.to_string().contains(secret));
         let found = contents
             .windows(secret.len())
             .any(|w| w == secret.as_bytes());

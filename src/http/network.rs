@@ -1,4 +1,8 @@
 use super::{ApiError, App, Session};
+use crate::audit::{
+    Category::Network,
+    Outcome::{Failure, Success},
+};
 use crate::network::{AccessPoint, Action, Device, History, Overview};
 use axum::{
     Json,
@@ -75,22 +79,72 @@ pub struct Request {
     command: Command,
 }
 
+fn label(action: &Action) -> &'static str {
+    match action {
+        Action::Radio { enabled: true } => "开启 Wi-Fi",
+        Action::Radio { enabled: false } => "关闭 Wi-Fi",
+        Action::Disconnect => "断开 Wi-Fi",
+        Action::Activate { .. } => "连接已保存的 Wi-Fi",
+        Action::Forget { .. } => "忘记 Wi-Fi",
+        Action::EnableAutoConnect { .. } => "开启系统自动连接",
+        Action::Connect { .. } => "连接 Wi-Fi",
+    }
+}
+
 pub async fn change(
-    _: Session,
+    session: Session,
     State(app): State<App>,
     Json(input): Json<Request>,
 ) -> Result<StatusCode, ApiError> {
     // Network changes can sever this very request. Keep the transition and its
     // history update running to completion even if the client disconnects.
     tokio::spawn(async move {
-        match input.command {
+        let mut target = None;
+        let (action, result) = match &input.command {
             #[cfg(debug_assertions)]
-            Command::Policy(Policy::DropLink) => app.network.drop_link(&input.name).await,
-            Command::Control(action) => app.network.change(&input.name, &action).await,
-            Command::Policy(Policy::Reconnect { enabled, minutes }) => {
-                app.network.configure(&input.name, enabled, minutes).await
+            Command::Policy(Policy::DropLink) => {
+                ("模拟 Wi-Fi 掉线", app.network.drop_link(&input.name).await)
             }
+            Command::Control(action) => (
+                label(action),
+                app.network.change(&input.name, action, &mut target).await,
+            ),
+            Command::Policy(Policy::Reconnect { enabled, minutes }) => {
+                let label = if *enabled {
+                    "开启 Wi-Fi 断线重连"
+                } else {
+                    "关闭 Wi-Fi 断线重连"
+                };
+                (
+                    label,
+                    app.network.configure(&input.name, *enabled, *minutes).await,
+                )
+            }
+        };
+        // Use known device names, resolved SSIDs and public backend messages.
+        // A submitted profile ID or connection payload may contain secrets.
+        let mut detail = if result.is_ok() || app.network.has_device(&input.name) {
+            format!("网卡 {}", input.name)
+        } else {
+            "未知网卡".into()
+        };
+        if let Some(ssid) = target {
+            detail.push_str(&format!(", 网络 {ssid}"));
         }
+        if let Command::Policy(Policy::Reconnect { minutes, .. }) = input.command {
+            detail.push_str(&format!(", 检查间隔 {minutes} 分钟"));
+        }
+        let outcome = if let Err(reason) = result {
+            detail.push_str(&format!(", {reason}"));
+            Failure
+        } else {
+            Success
+        };
+        session
+            .actor
+            .record(app.db.pool(), Network, outcome, action, &detail)
+            .await;
+        result
     })
     .await
     .map_err(|_| invalid("Wi-Fi 操作失败, 请刷新后核对"))?
