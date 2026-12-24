@@ -33,7 +33,6 @@ pub async fn install(
         Path::new("/run/dbus/system_bus_socket").exists(),
         "The system D-Bus is required"
     );
-    let _lock = lock::maintenance()?;
     let root = Path::new(ROOT);
     let fresh = data::fresh(root)?;
     let program = Program::inspect()?;

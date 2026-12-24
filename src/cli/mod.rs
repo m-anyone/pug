@@ -1,4 +1,5 @@
 mod args;
+mod audit;
 mod install;
 pub(crate) mod lock;
 mod manage;
@@ -53,25 +54,46 @@ pub async fn run() -> Result<()> {
         Command::Preview { .. } => {}
         _ => require_root()?,
     }
+    // Hold the same maintenance lock until the event has been written. A
+    // concurrent purge or reinstall must not replace the host's history.
+    let _maintenance = match command {
+        Command::Install { .. }
+        | Command::Uninstall { .. }
+        | Command::Start
+        | Command::Restart
+        | Command::Stop
+        | Command::Username
+        | Command::ResetUsername
+        | Command::ResetPassword
+        | Command::Update
+        | Command::Rollback => Some(lock::maintenance()?),
+        _ => None,
+    };
+    let result = execute(&command).await;
+    audit::record(&command, &result).await;
+    result.map(drop)
+}
+
+// A completed update or rollback returns the newly active version.
+async fn execute(command: &Command) -> Result<Option<String>> {
     match command {
         Command::Install {
             host,
             port,
             base_path,
-        } => install::install(host, port, base_path).await?,
-        Command::Logs { lines, follow } => manage::logs(lines, follow)?,
+        } => install::install(*host, *port, base_path.clone()).await?,
+        Command::Logs { lines, follow } => manage::logs(*lines, *follow)?,
         Command::Status => manage::status()?,
         Command::Uninstall { purge } => {
-            let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
-            install::uninstall(purge).await?;
+            install::uninstall(*purge).await?;
         }
         Command::TaskWorker { run_id } => {
             let history = install::local::worker_history()?;
-            crate::tasks::run_worker(&history, run_id).await?;
+            crate::tasks::run_worker(&history, *run_id).await?;
         }
         #[cfg(debug_assertions)]
-        Command::Preview { wifi } => http::preview::run(wifi).await?,
+        Command::Preview { wifi } => http::preview::run(*wifi).await?,
         Command::Serve => {
             let _service = lock::service()?;
             install::check_root(Path::new(ROOT))?;
@@ -87,7 +109,6 @@ pub async fn run() -> Result<()> {
             http::serve(cfg, db).await?;
         }
         Command::Start | Command::Restart | Command::Stop => {
-            let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
             if matches!(command, Command::Stop) {
                 manage::systemctl(&["stop", "pug.service"])?;
@@ -116,7 +137,6 @@ pub async fn run() -> Result<()> {
             }
         }
         Command::Username | Command::ResetUsername | Command::ResetPassword => {
-            let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
             let db = if matches!(command, Command::Username) {
                 Accounts::portable(Path::new(DATABASE), false).await?
@@ -146,15 +166,14 @@ pub async fn run() -> Result<()> {
             );
         }
         Command::Update | Command::Rollback => {
-            let _lock = lock::maintenance()?;
             install::check_root(Path::new(ROOT))?;
             let cfg = config()?;
-            if matches!(command, Command::Update) {
-                update::install(&cfg.proxy.client()?, &cfg.http).await?;
+            return if matches!(command, Command::Update) {
+                update::install(&cfg.proxy.client()?, &cfg.http).await
             } else {
-                update::rollback(&cfg.http).await?;
-            }
+                update::rollback(&cfg.http).await
+            };
         }
     }
-    Ok(())
+    Ok(None)
 }

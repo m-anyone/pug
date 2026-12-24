@@ -108,25 +108,28 @@ fn confirm(version: &str) -> Result<bool> {
     ))
 }
 
-pub async fn install(client: &Client, http: &Http) -> Result<()> {
+// Report only a completed switch. A declined confirmation or an up-to-date
+// installation leaves the current binary in place.
+pub async fn install(client: &Client, http: &Http) -> Result<Option<String>> {
     require_enabled()?;
     let root = Path::new(PROGRAM);
     switch::ensure_installed(root)?;
     let update = check(client).await?;
     if !update.available {
         println!("Pug {VERSION} is up to date.");
-        return Ok(());
+        return Ok(None);
     }
 
     let asset = assets::select(&update.assets, std::env::consts::ARCH)?;
     if confirm(&update.version)? {
         apply(root, http, &update.version, Some((client, asset))).await?;
         println!("Updated to Pug {}.", update.version);
+        return Ok(Some(update.version));
     }
-    Ok(())
+    Ok(None)
 }
 
-pub async fn rollback(http: &Http) -> Result<()> {
+pub async fn rollback(http: &Http) -> Result<Option<String>> {
     let root = Path::new(PROGRAM);
     switch::ensure_installed(root)?;
     let backup = root.join("backup");
@@ -138,8 +141,9 @@ pub async fn rollback(http: &Http) -> Result<()> {
         crate::tasks::ensure_idle().await?;
         apply(root, http, &version, None).await?;
         println!("Restored Pug {version}.");
+        return Ok(Some(version));
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn apply(
