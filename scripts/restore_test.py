@@ -9,22 +9,20 @@ import subprocess
 import sys
 import time
 
+from restore_reboot import LEGACY, REBOOT, TIMER, UNITS, WANTS, RebootProbe, seed_legacy
 from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
 
 ROOT = Path("/opt/pug")
 CLI = Path("/usr/local/bin/pug")
 PROGRAM = Path("/usr/local/lib/pug")
-UNITS = Path("/etc/systemd/system")
 SERVICE = "pug.service"
-TIMER = "pug-reboot.timer"
-REBOOT = "pug-reboot.service"
 WORKSPACE = ARTIFACT.parent
 PRIVATE = Path("/var/lib/private/pug-task")
 LOCAL = Path("/var/lib/pug")
 RUN_DB = LOCAL / "task-runs.db"
 SESSIONS = LOCAL / "sessions.db"
 HOST_FILES = [CLI, PROGRAM, Path("/var/cache/pug"), UNITS / SERVICE,
-              UNITS / TIMER, UNITS / REBOOT, LOCAL]
+              UNITS / TIMER, UNITS / REBOOT, WANTS, LOCAL]
 
 
 def run(*args, input=None):
@@ -36,7 +34,8 @@ def require_empty_host():
     # dangling links, leftover data and services managed outside /etc.
     if sys.platform != "linux" or os.geteuid() != 0 or not __debug__:
         raise SystemExit("Run with python3 as root on a disposable Linux VM")
-    for path in [ROOT, WORKSPACE, PRIVATE, UNITS / f"{SERVICE}.d", UNITS / f"{TIMER}.d", *HOST_FILES]:
+    drop_ins = [UNITS / f"{unit}.d" for unit in (SERVICE, TIMER, REBOOT)]
+    for path in [ROOT, WORKSPACE, PRIVATE, *drop_ins, *HOST_FILES]:
         if os.path.lexists(path):
             raise SystemExit(f"Expected a clean VM, found {path}")
     for path in [Path("/etc/passwd"), Path("/etc/group")]:
@@ -49,15 +48,15 @@ def require_empty_host():
             raise SystemExit(f"Expected an unused unit name: {unit}")
 
 
-def fail_install_at(unit, binary, *options):
+def fail_service_install(binary, *options):
     # Inject a real systemd activation failure after the installer writes the unit.
-    drop_in = UNITS / f"{unit}.d"
+    drop_in = UNITS / f"{SERVICE}.d"
     drop_in.mkdir()
     guard = drop_in / "rollback.conf"
     try:
         guard.write_text(f"[Unit]\nAssertPathExists=!{ROOT}/config.toml\n")
         attempt = subprocess.run([binary, "install", *options], capture_output=True)
-        assert attempt.returncode and unit.encode() in attempt.stderr, attempt.stderr
+        assert attempt.returncode and SERVICE.encode() in attempt.stderr, attempt.stderr
     finally:
         guard.unlink(missing_ok=True)
         drop_in.rmdir()
@@ -83,14 +82,13 @@ def check_isolation():
         """)
 
 
-def check_portable(*, reboot):
+def check_portable():
     # After a successful stop, the database must stand on its own.
     data = ROOT / "data"
     assert {p.name for p in ROOT.iterdir()} == {"config.toml", "data"}
     assert data.is_dir() and not data.is_symlink()
-    expected = {"pug.db", "reboot.json"} if reboot else {"pug.db"}
     actual = {p.name for p in data.iterdir()}
-    assert actual == expected, actual
+    assert actual == {"pug.db"}, actual
     for path in [ROOT / "config.toml", *data.iterdir()]:
         assert path.is_file() and not path.is_symlink(), path
     # Read only the stopped main file, without creating a new journal or WAL.
@@ -136,7 +134,7 @@ def check_session_swap(binary, source, archive, day):
     assert local.request("session")["username"] == local.login["Username"]
 
     run(CLI, "stop")
-    check_portable(reboot=False)
+    check_portable()
     database = ROOT / "data/pug.db"
     original = database.read_bytes()
     database.write_bytes(run("tar", "-xOf", "-", "pug/data/pug.db", input=archive))
@@ -148,7 +146,7 @@ def check_session_swap(binary, source, archive, day):
 
     # Switching back must also retire the newer login and keep the old one revoked.
     run(CLI, "stop")
-    check_portable(reboot=False)
+    check_portable()
     database.write_bytes(original)
     run(CLI, "start")
     source.request("session", expected=401)
@@ -159,7 +157,7 @@ def check_session_swap(binary, source, archive, day):
     run(CLI, "reset-username", input=b"restore-admin\n")
     local.request("session", expected=401)
     run(CLI, "stop")
-    check_portable(reboot=False)
+    check_portable()
     database.write_bytes(original)
     run(CLI, "start")
     local.request("session", expected=401)
@@ -193,7 +191,7 @@ def run_fixture(binary):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    fail_install_at(SERVICE, binary, "--port", str(port))
+    fail_service_install(binary, "--port", str(port))
     assert not any(os.path.lexists(p) for p in [ROOT, *HOST_FILES])
     credentials = run(binary, "install", "--port", str(port), "--base-path", "/restore/")
     day = (time.localtime().tm_wday + 3) % 7 + 1
@@ -223,22 +221,27 @@ def run_fixture(binary):
     check_isolation()
     username = run(CLI, "username")
     run(CLI, "stop")
-    check_portable(reboot=False)
+    check_portable()
     assert config_path.read_bytes() == config
-    # Exercise timer installation with a date several days in the future.
-    plan = ROOT / "data/reboot.json"
-    plan.write_text('[{"time":"04:37","days":[%d],"enabled":true}]' % day)
-    original = plan.read_bytes()
-    # Fail a repair after the panel has started. Retry with the same session
-    # and verify the original run and output against the live API.
-    fail_install_at(TIMER, CLI)
-    assert not (UNITS / TIMER).exists() and not (UNITS / REBOOT).exists()
-    assert plan.read_bytes() == original
+    # An invalid legacy schedule must survive a failed repair for correction.
+    invalid = '[{"time":"25:37","days":[1],"enabled":true}]'
+    LEGACY.write_text(invalid)
+    LEGACY.chmod(0o600)
+    attempt = subprocess.run([CLI, "install"], capture_output=True)
+    assert attempt.returncode and b"reboot.json" in attempt.stderr, attempt.stderr
+    assert LEGACY.read_text() == invalid
+    seed_legacy(day)
     run(CLI, "install")
     probe.check_local_run(old_run)
-    run("systemctl", "stop", TIMER)
+    reboot = RebootProbe(probe, day)
+    run(CLI, "install")
+    reboot.check()
+    reboot.edit()
+    run(CLI, "restart")
+    reboot.check()
+    probe.check_local_run(old_run)
     run(CLI, "stop")
-    check_portable(reboot=True)
+    check_portable()
     archive = run("tar", "-C", "/opt", "-cf", "-", "pug")
     check_archive(probe, archive)
     old_output = probe.output
@@ -249,7 +252,7 @@ def run_fixture(binary):
     assert ARTIFACT.read_bytes() == b"result\n"
     ARTIFACT.unlink()
     run("tar", "-C", "/opt", "-xpf", "-", input=archive)
-    check_portable(reboot=True)
+    check_portable()
 
     # A failed restore must keep the saved configuration and data for retry.
     with socket.socket() as busy:
@@ -276,12 +279,9 @@ def run_fixture(binary):
         assert CLI.readlink() == PROGRAM / "pug"
         assert run(CLI, "username") == username
         assert config_path.read_bytes() == config
-        assert plan.read_bytes() == original
-        for unit in [SERVICE, TIMER]:
-            run("systemctl", "is-active", "--quiet", unit)
-            run("systemctl", "is-enabled", "--quiet", unit)
-        assert b"04:37:00" in (UNITS / TIMER).read_bytes()
-        assert b"/usr/local/lib/pug/pug scheduled-reboot" in (UNITS / REBOOT).read_bytes()
+        reboot.check()
+        run("systemctl", "is-active", "--quiet", SERVICE)
+        run("systemctl", "is-enabled", "--quiet", SERVICE)
     check_isolation()
     worker = WorkerProbe(probe)
     # Retain the restored task but remove its authorization on this host.
@@ -291,7 +291,7 @@ def run_fixture(binary):
     check_uninstall_busy()
     worker.check_restart()
     run(CLI, "stop")
-    check_portable(reboot=True)
+    check_portable()
     check_uninstall_busy("--purge")
     assert run("systemctl", "show", "-p", "ActiveState", "--value", SERVICE).strip() == b"inactive"
     worker.finish_offline()
@@ -306,6 +306,7 @@ def run_fixture(binary):
     task = probe.request(probe.task)
     assert not any(plan["enabled"] for plan in task["plans"])
     assert task["last"] is None and not probe.request("tasks/runs")
+    reboot.check(disarmed=True)
     purge()
     ARTIFACT.unlink()
     check_session_swap(binary, probe, archive, day)
@@ -318,7 +319,9 @@ def exercise(binary):
     try:
         run_fixture(binary)
     finally:
-        # Preserve the fixture for diagnosis while disarming any test timer.
+        # Keep failed fixtures for diagnosis with both schedulers stopped.
+        if (UNITS / SERVICE).is_file():
+            run("systemctl", "stop", SERVICE)
         if (UNITS / TIMER).is_file():
             run("systemctl", "disable", "--now", TIMER)
 

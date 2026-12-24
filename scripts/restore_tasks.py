@@ -35,13 +35,13 @@ class TaskProbe:
         self.cookie = ""
         self.request("login", {k.lower(): v for k, v in self.login.items()})
 
-    def request(self, path, data=None, *, expected=200):
+    def request(self, path, data=None, *, method=None, expected=200):
         connection = HTTPConnection("127.0.0.1", self.port, timeout=45)
         try:
             headers = {"X-Pug-Request": "1", "Content-Type": "application/json"}
             if self.cookie:
                 headers["Cookie"] = self.cookie
-            connection.request("GET" if data is None else "POST", "/restore/api/" + path,
+            connection.request(method or ("GET" if data is None else "POST"), "/restore/api/" + path,
                                None if data is None else json.dumps(data), headers)
             response = connection.getresponse()
             body = response.read()

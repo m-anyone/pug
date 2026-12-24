@@ -1,6 +1,6 @@
 # 在 Mac 上开发 Pug
 
-Pug 将 React 前端嵌入 Rust 程序, 同一份 Linux 可执行文件提供 Web 服务和 CLI. Ubuntu 上的系统设置通过 D-Bus 读写, 服务和重启计划由 systemd 管理.
+Pug 将 React 前端嵌入 Rust 程序, 同一份 Linux 可执行文件提供 Web 服务和 CLI. Ubuntu 上的系统设置通过 D-Bus 读写, systemd 管理主服务和脚本执行器, Pug 服务统一调度脚本和重启预设.
 
 Mac 负责编辑源码和运行 Vite. Ubuntu 虚拟机负责 Linux 编译, 运行和系统设置测试. 开发后端以 root 身份运行并读写虚拟机里的 `/opt/pug` 和 `/var/lib/pug`. 请使用独立的开发虚拟机, 主机名和时区修改会真实生效.
 
@@ -85,7 +85,7 @@ make dev
 
 [配置模板](../config.example.toml) 对应虚拟机中的 `/opt/pug/config.toml`. 出站代理按字段读取 `proxy.http`, `proxy.https` 和 `proxy.no_proxy`. 空字段分别回退到进程环境中的 `HTTP_PROXY`, `HTTPS_PROXY` 和 `NO_PROXY`. 排查代理问题时, 分别核对前台进程和 systemd 服务的环境.
 
-管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug stop` 成功后, `/opt/pug` 只含 `config.toml`, `data/pug.db` 和可选的 `data/reboot.json`.
+管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug stop` 成功后, `/opt/pug` 只含 `config.toml` 和 `data/pug.db`. 旧版 `data/reboot.json` 在服务启动时迁入主库.
 
 登录会话保存在 `/var/lib/pug/sessions.db`, 任务运行记录和输出保存在 `/var/lib/pug/task-runs.db`. 两个本机库仅由 root 管理. 正常重启和重复安装会保留有效会话和运行历史. 在新系统恢复后需要重新登录, 运行历史从首次执行任务开始记录.
 
@@ -103,27 +103,27 @@ CLI 和 Web 服务通过 `/run/pug-maintenance.lock` 协调维护操作, 通过 
 
 [状态采集器](../src/system/monitor.rs) 每 2 秒通过 SSE 推送一次快照, [前端](../web/src/status/history.ts) 保留最近 60 秒的趋势. 通过反向代理联调时, 保留完整的子路径并关闭 SSE 响应缓冲.
 
-系统设置和重启计划分别携带修订号 `revision`. 重启计划的修订号也包含系统时区. 写入时缺少修订号返回 HTTP 428, 修订冲突返回 HTTP 409 和最新值 `current`. [前端](../web/src/api/revision.ts) 更新服务器快照并保留本地草稿, 便于复现和核对多客户端冲突.
+编辑系统设置和定时任务时携带修订号 `revision`. 任务修订号包含主机时区. 更新时缺少修订号返回 HTTP 428, 修订冲突返回 HTTP 409. 系统设置响应附带最新值 `current`, 任务编辑器通过详情接口回读最新值. [前端](../web/src/api/revision.ts) 更新服务器快照并保留本地草稿, 便于复现和核对多客户端冲突.
 
 ### 定时任务
 
-[定时任务](tasks.md) 支持编辑脚本, 预览运行计划和查看运行记录. 在 Linux 虚拟机上使用 systemd 验证实际执行和超时处理.
+[定时任务](tasks.md) 支持编辑脚本和重启预设, 预览运行计划和查看运行记录. 在 Linux 虚拟机上使用 systemd 验证实际执行和超时处理.
 
-创建和更新任务时提交完整定义. 省略 `task.plans` 或传入空数组都表示仅手动运行, 更新时会清空原有计划. 保存后使用返回的 `revision` 调用 `POST /api/tasks/{id}/run` 手动执行一次, 运行记录中 `trigger` 为 `manual`.
+创建和更新任务时提交完整定义. 省略 `task.plans` 或传入空数组都表示仅手动运行, 更新时会清空原有计划. 自定义脚本保存后使用返回的 `revision` 调用 `POST /api/tasks/{id}/run` 手动执行一次, 运行记录中 `trigger` 为 `manual`.
 
 面板为每次手动运行生成独立的 `requestId` (32 位小写十六进制字符串), 随运行请求一起提交. 响应丢失时, 使用 `GET /api/tasks/{id}/run?requestId=原请求标识` 查询该次运行的状态和退出码. 查询范围为本机保留的运行记录. HTTP 404 表示暂时查不到匹配记录, 脚本可能已经执行. 再次运行需要用户重新确认.
 
 调度器核对执行用户的授权后, 把本次运行的脚本和参数暂存在本机历史库中. systemd 临时服务 `pug-worker-<运行编号>.service` 调用当前程序的内部命令 `task-worker` 领取一次, 再由 `pug-task-<任务编号>.service` 以指定的执行用户运行脚本. 执行器负责采集输出, 将结果写入本机历史库后退出. 服务启动时及运行期间会核对这两个单元, 确认均已结束且缺少结果时才标记为已中断.
 
-### 重启计划
+### 重启预设和开关机记录
 
-**手动重启和定时重启都会真实重启开发虚拟机.** 点击"立即重启"并确认后, Pug 通过 systemd 重启整台主机. 页面每 4 秒读取主机运行时长, 最多等待 2 分钟. 确认主机已重新启动后, 页面自动刷新计划和开关机记录, 保留当前草稿.
+在定时任务接口中, 重启预设的定义只含 `name`, `action: "reboot"` 和可选的 `plans`. 保存时核对类型, 版本和时区. 手动执行预设时向 `POST /api/tasks/{id}/reboot` 提交 `revision`, `requestId` 和 `confirm: true`. 系统页单独使用 `POST /api/reboot/now` 并提交 `confirm: true`.
 
-"下次重启"按主机时间和系统时区显示已保存计划中最早的启用时间. 保存时遇到断线或超时, 页面会回读计划核对结果. 如果回读也失败, 点击"重新核对"会再次读取服务器上的计划.
+**两种入口和定时触发都会重启整台 Linux 主机.** [重启请求](../src/reboot/request.rs)先尝试获取维护锁, 再由 systemd 受理. 接受请求后, 锁文件中的开机时长标记保护后续 30 秒, 主机重启时由系统清理. 重启预设与脚本共用任务历史, 成功表示系统已受理请求, 系统忙时记为已跳过. 重启执行结果保存在本机历史库, `user` 为空串, `exitCode` 为 `null`.
 
-[重启模块](../src/reboot/mod.rs) 将计划保存在 `/opt/pug/data/reboot.json`, 由 `pug-reboot.timer` 和 `pug-reboot.service` 独立执行. 停止 Web 服务后定时器仍然有效. 测试结束时请停用所有计划并保存.
+[旧计划迁移](../src/reboot/migration.rs)在服务启动时把 `reboot.json` 中的所有计划合并为一条任务定义. 迁移使用保留的创建请求标识, 中断后再次启动会核对已写入的任务, 完成旧单元清理和 systemd 重载后移除 JSON 文件.
 
-每台主机最多保存 32 条计划, 同一星期几的同一分钟只能启用一次. 执行前按系统时区复核当前星期和分钟, 跳过已错过的任务. 开关机记录取自 wtmp, wtmpdb 或 systemd journal, 最多返回最近 30 个事件. 页面按相邻的开机和关机事件计算运行时长, 本次开机优先使用内核报告的运行时长.
+"日志"页的"开关机记录"标签 (`/logs?tab=power`) 通过 `GET /api/reboot/history` 读取主机记录. 手动重启后, 页面每 4 秒通过同一接口核对本次开机时长, 最多等待 2 分钟. 开关机记录取自 wtmp, wtmpdb 或 systemd journal, 最多返回最近 30 个事件. 页面按相邻的开机和关机事件计算运行时长, 本次开机优先使用内核报告的运行时长.
 
 ## 发布
 
