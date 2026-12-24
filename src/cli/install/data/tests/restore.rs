@@ -2,7 +2,7 @@ use super::super::{fresh, paths};
 use crate::{
     auth::Accounts,
     config::Config,
-    reboot, system,
+    system,
     tasks::{Definition, Error, Tasks, schedule::Plan},
 };
 use anyhow::Result;
@@ -12,6 +12,7 @@ use std::fs;
 fn task(code: &str, enabled: bool) -> Definition {
     Definition {
         name: "backup".into(),
+        action: None,
         code: code.into(),
         interpreter: "sh".into(),
         user: "pug-task".into(),
@@ -53,16 +54,6 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
         b"[http]\nport = 18500\nbase_path = \"/ops/\"\n[tasks]\nusers = [\"root\"]\n",
         0o600,
     )?;
-    let reboot = [reboot::Plan {
-        days: vec![7],
-        time: "04:30".into(),
-        enabled: true,
-    }];
-    paths::create(
-        &root.join("data/reboot.json"),
-        &serde_json::to_vec(&reboot)?,
-        0o600,
-    )?;
     let local = tempfile::tempdir()?;
     let db = Accounts::with_local(
         &root.join("data/pug.db"),
@@ -75,6 +66,15 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     let token = db.login("operator", password.clone()).await?.unwrap();
     let tasks = Tasks::new(db.pool(), &Config::load(&config)?.tasks);
     let zone = system::local_timezone();
+    let reboot = Definition::reboot(
+        "重启主机".into(),
+        vec![Plan {
+            kind: "week".into(),
+            cron: "30 4 * * 0".into(),
+            enabled: true,
+        }],
+    );
+    let preset = tasks.save(&token, None, reboot, &zone, None).await?;
     let first = tasks
         .save(&token, None, task("echo before", false), &zone, None)
         .await?;
@@ -113,7 +113,7 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
         Ok(names)
     };
     assert_eq!(files(root)?, ["config.toml", "data"]);
-    assert_eq!(files(&root.join("data"))?, ["pug.db", "reboot.json"]);
+    assert_eq!(files(&root.join("data"))?, ["pug.db"]);
     let digest = Sha256::digest(token.as_bytes());
     let bytes = fs::read(root.join("data/pug.db"))?;
     for secret in [&digest[..], b"source-only output"] {
@@ -136,10 +136,6 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     assert_eq!(config.http.port, 18500);
     assert_eq!(config.http.base_path.as_str(), "/ops/");
     assert_eq!(config.tasks.users, ["root"]);
-    let plans: Vec<reboot::Plan> =
-        serde_json::from_slice(&fs::read(dest.join("data/reboot.json"))?)?;
-    assert_eq!(plans, reboot);
-
     let file = dest.join("data/pug.db");
     Accounts::restore(&file).await?;
     let other_host = tempfile::tempdir()?;
@@ -155,6 +151,10 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     assert!(restored.login("operator", password).await?.is_some());
     let tasks = Tasks::new(restored.pool(), &config.tasks);
     assert_eq!(tasks.users(), ["root", "pug-task"]);
+    let reboot = tasks.get(preset.id).await?;
+    assert_eq!(reboot.task, preset.task);
+    assert_eq!(reboot.revision, preset.revision);
+    assert_eq!(reboot.next.len(), 3);
     let current = tasks.get(first.id).await?;
     let mut expected = task("echo after", true);
     expected.user = "root".into();

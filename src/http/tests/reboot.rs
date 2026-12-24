@@ -8,7 +8,7 @@ async fn immediate_reboot_requires_authenticated_same_origin_post_and_confirmati
     let token = db.login(&name, password).await?.unwrap();
     let cookie = format!("pug_session={token}");
     // Exercise the complete HTTP stack with a stand-in for the host reboot.
-    let app = router_with_reboot(&Config::default(), db.clone(), || async {
+    let app = router_with_reboot(&Config::default(), db.clone(), || {
         panic!("rejected request reached the reboot operation")
     })?;
     let path = "/api/reboot/now";
@@ -34,6 +34,10 @@ async fn immediate_reboot_requires_authenticated_same_origin_post_and_confirmati
     );
     let get = call(&app, path, "GET", Value::Null, &cookie).await;
     assert_eq!(get.status(), StatusCode::METHOD_NOT_ALLOWED);
+    for method in ["GET", "PUT"] {
+        let old = call(&app, "/api/reboot", method, json!({"plans":[]}), &cookie).await;
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+    }
     for body in [
         json!({}),
         json!({"confirm":false}),
@@ -44,10 +48,17 @@ async fn immediate_reboot_requires_authenticated_same_origin_post_and_confirmati
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    let app = router_with_reboot(&Config::default(), db.clone(), || async { Ok(()) })?;
+    let app = router_with_reboot(&Config::default(), db.clone(), || {
+        Ok(crate::reboot::request::Request::Mock(|| Ok(())))
+    })?;
     let response = call(&app, path, "POST", confirmed.clone(), &cookie).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    let unavailable = router_with_reboot(&Config::default(), db, || async {
+    let busy = router_with_reboot(&Config::default(), db.clone(), || {
+        Err(crate::cli::lock::Busy.into())
+    })?;
+    let response = call(&busy, path, "POST", confirmed.clone(), &cookie).await;
+    assert_eq!(response.status(), StatusCode::LOCKED);
+    let unavailable = router_with_reboot(&Config::default(), db, || {
         anyhow::bail!("simulated failure")
     })?;
     let response = call(&unavailable, path, "POST", confirmed, &cookie).await;

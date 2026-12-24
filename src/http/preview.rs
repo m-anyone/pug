@@ -48,7 +48,7 @@ pub(crate) async fn run(wifi: bool) -> Result<()> {
     let app = router_with_network(
         &config,
         db,
-        || async { anyhow::bail!("Reboot requires Ubuntu") },
+        || anyhow::bail!("Reboot requires Ubuntu"),
         network,
     )?;
     tracing::info!(address=%listener.local_addr()?, wifi_simulation=wifi, "Starting local preview");

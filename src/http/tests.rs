@@ -37,7 +37,6 @@ async fn session_guards_settings_stream_and_updates() -> Result<()> {
         "/api/system",
         "/api/status",
         "/api/update",
-        "/api/reboot",
         "/api/reboot/history",
         "/api/tasks",
         "/api/tasks/1",

@@ -75,12 +75,12 @@ async fn apply(changes: &mut Changes, program: Program, initial: Option<String>)
     }
     let cfg = config()?;
     cfg.proxy.client()?;
-    let schedules = crate::reboot::prepare_restore()?;
+    let legacy = crate::reboot::pending()?;
 
     let enabled = program.unit && program::service_state("is-enabled")?;
     let mut running = program::service_state("is-active")?;
     ensure!(!running || program.unit, "Another pug.service is active");
-    if running && !program.binary {
+    if running && (!program.binary || legacy) {
         changes.stop_for_repair()?;
         running = false;
     }
@@ -125,7 +125,6 @@ async fn apply(changes: &mut Changes, program: Program, initial: Option<String>)
     drop(service);
     changes.start(running, enabled)?;
     update::wait_ready(&cfg.http, VERSION).await?;
-    crate::reboot::restore(&schedules)?;
 
     println!("Pug {VERSION} is ready.\nAddress: {}", address(&cfg.http));
     if let Some((username, password)) = account {

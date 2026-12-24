@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{ApiError, App, Session};
 use crate::{
     system,
-    tasks::{Definition, Error, Run, Task, schedule::Plan},
+    tasks::{Definition, Error, Manual, Run, Task, schedule::Plan},
 };
 
 pub(super) fn routes() -> Router<App> {
@@ -24,6 +24,7 @@ pub(super) fn routes() -> Router<App> {
         .merge(
             Router::new()
                 .route("/tasks/{id}/run", get(run_result).post(run))
+                .route("/tasks/{id}/reboot", post(reboot))
                 .route("/tasks/{id}/delete", post(delete))
                 .route("/tasks/runs", get(history))
                 .route("/tasks/runs/{id}", get(output))
@@ -159,7 +160,39 @@ async fn run(
 ) -> Result<Json<Run>, ApiError> {
     Ok(Json(
         app.tasks
-            .manual(session.token, id, revision(body.revision)?, body.request_id)
+            .manual(
+                session.token,
+                id,
+                revision(body.revision)?,
+                Manual::Script(body.request_id),
+            )
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Reboot {
+    revision: Option<String>,
+    request_id: String,
+    confirm: bool,
+}
+
+async fn reboot(
+    session: Session,
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(body): Json<Reboot>,
+) -> Result<Json<Run>, ApiError> {
+    super::reboot::confirm(body.confirm)?;
+    Ok(Json(
+        app.tasks
+            .manual(
+                session.token,
+                id,
+                revision(body.revision)?,
+                Manual::Reboot(body.request_id),
+            )
             .await?,
     ))
 }

@@ -1,5 +1,6 @@
 mod delete;
 mod lookup;
+mod reboot;
 
 use super::*;
 
@@ -7,6 +8,11 @@ async fn response_json(response: Response) -> Result<Value> {
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = axum::body::to_bytes(response.into_body(), 512 * 1024).await?;
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn task_body() -> Value {
+    json!({"timezone":system::local_timezone(),
+        "task":{"name":"原任务","code":"exit 7","interpreter":"sh","timeout":1,"user":"pug-task"}})
 }
 
 #[tokio::test]
@@ -20,6 +26,7 @@ async fn task_writes_require_a_session() -> Result<()> {
         ("/api/tasks/preview", "POST"),
         ("/api/tasks/1", "PUT"),
         ("/api/tasks/1/run", "POST"),
+        ("/api/tasks/1/reboot", "POST"),
         ("/api/tasks/1/delete", "POST"),
     ] {
         assert_eq!(

@@ -67,33 +67,29 @@ impl IntoResponse for ApiError {
 }
 
 fn router(config: &Config, db: Accounts) -> anyhow::Result<Router> {
-    router_with_reboot(config, db, crate::reboot::now)
+    router_with_reboot(config, db, crate::reboot::request::now)
 }
 
-fn router_with_reboot<F>(
+fn router_with_reboot(
     config: &Config,
     db: Accounts,
-    reboot_now: fn() -> F,
-) -> anyhow::Result<Router>
-where
-    F: Future<Output = anyhow::Result<()>> + Send + 'static,
-{
+    reboot_now: crate::reboot::request::Handler,
+) -> anyhow::Result<Router> {
     let network = crate::network::Network::new(db.pool());
     router_with_network(config, db, reboot_now, network)
 }
 
-fn router_with_network<F>(
+fn router_with_network(
     config: &Config,
     db: Accounts,
-    reboot_now: fn() -> F,
+    reboot_now: crate::reboot::request::Handler,
     network: crate::network::Network,
-) -> anyhow::Result<Router>
-where
-    F: Future<Output = anyhow::Result<()>> + Send + 'static,
-{
+) -> anyhow::Result<Router> {
     let base = &config.http.base_path;
+    let mut tasks = crate::tasks::Tasks::new(db.pool(), &config.tasks);
+    tasks.reboot = reboot_now;
     let state = Arc::new(Services {
-        tasks: crate::tasks::Tasks::new(db.pool(), &config.tasks),
+        tasks,
         network,
         db,
         base_path: base.clone(),
@@ -115,11 +111,7 @@ where
         .route("/network/wifi", get(network::devices).post(network::change))
         .route("/network/wifi/scan", post(network::scan))
         .route("/network/history", get(network::history))
-        .route("/reboot", get(reboot::get).put(reboot::save))
-        .route(
-            "/reboot/now",
-            post(move |session, input| reboot::now(session, input, reboot_now)),
-        )
+        .route("/reboot/now", post(reboot::now))
         .route("/reboot/history", get(reboot::history))
         .route("/system", get(settings::get).put(settings::save))
         .route("/version", get(version))
@@ -157,6 +149,9 @@ async fn add_slash(uri: Uri) -> Redirect {
 pub async fn serve(config: Config, db: Accounts) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.http.addr()).await?;
     let app = router(&config, db.clone())?;
+    // Upgrades start the service directly. Import legacy plans before either
+    // HTTP clients or the minute scheduler can access the new tasks.
+    crate::reboot::migrate(db.pool()).await?;
     crate::tasks::Tasks::new(db.pool(), &config.tasks)
         .start()
         .await;

@@ -128,6 +128,7 @@ async fn capture(mut command: Command, input: File, limit: Duration) -> Result<O
 }
 
 pub(crate) async fn execute(task_id: i64, task: &Definition) -> Result<Outcome> {
+    ensure!(task.action.is_none(), "脚本执行器仅接受自定义脚本");
     ensure!(
         (1..=1440).contains(&task.timeout),
         "超时时间应为 1 到 1440 分钟"

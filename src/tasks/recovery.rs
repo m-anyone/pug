@@ -56,7 +56,7 @@ impl Tasks {
             }
             let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
             let updated = sqlx::query(
-                "UPDATE history.task_run SET status='interrupted', output='任务执行器已结束, 执行结果未知'
+                "UPDATE history.task_run SET status='interrupted', output='任务已中断, 执行结果未知'
                  WHERE id=? AND status='running'
                    AND EXISTS(SELECT 1 FROM history.task_worker WHERE run_id=?)=?",
             )

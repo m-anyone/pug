@@ -3,11 +3,6 @@ use super::*;
 const REQUEST: &str = "0123456789abcdef0123456789abcdef";
 const SCHEDULED: &str = "11111111111111111111111111111111";
 
-fn task_body() -> Value {
-    json!({"timezone":system::local_timezone(),
-        "task":{"name":"原任务","code":"exit 7","interpreter":"sh","timeout":1,"user":"pug-task"}})
-}
-
 #[tokio::test]
 async fn restore_manual_run_lookup_requires_a_session_and_matching_request() -> Result<()> {
     let dir = tempfile::tempdir()?;

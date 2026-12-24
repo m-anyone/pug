@@ -1,5 +1,8 @@
+mod claim;
+mod definition;
 mod dispatch;
 mod history;
+mod reboot;
 mod recovery;
 mod runner;
 pub(crate) mod schedule;
@@ -10,9 +13,10 @@ mod tests;
 mod units;
 mod worker;
 
-use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
+pub(crate) use definition::{Action, Definition};
+pub(crate) use dispatch::Manual;
 pub(crate) use history::Run;
 use schedule::Plan;
 pub(crate) use store::Task;
@@ -23,20 +27,7 @@ pub(crate) use worker::{ensure_idle, run as run_worker};
 pub(crate) struct Tasks {
     db: SqlitePool,
     allowed: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Definition {
-    pub name: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub code: String,
-    pub interpreter: String,
-    pub user: String,
-    pub timeout: i64,
-    // A manual-only task accepts an omitted schedule and stores an empty list.
-    #[serde(default)]
-    pub plans: Vec<Plan>,
+    pub(crate) reboot: crate::reboot::request::Handler,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +55,7 @@ impl Tasks {
         Self {
             db: db.clone(),
             allowed: config.users.clone(),
+            reboot: crate::reboot::request::now,
         }
     }
 
@@ -82,28 +74,6 @@ impl Tasks {
             return Err(Error::Expired);
         }
         Ok(tx)
-    }
-
-    fn validate(&self, task: &Definition) -> Result<()> {
-        if task.name.trim().is_empty()
-            || task.name.chars().count() > 64
-            || task.name.contains(char::is_control)
-        {
-            return Err(Error::Invalid("请填写 1 到 64 个字符的任务名称"));
-        }
-        if task.code.trim().is_empty() || task.code.len() > 65536 || task.code.contains('\0') {
-            return Err(Error::Invalid("请填写有效的脚本内容, 最大 64 KiB"));
-        }
-        if !matches!(task.interpreter.as_str(), "bash" | "sh" | "python3") {
-            return Err(Error::Invalid("请选择支持的脚本解释器"));
-        }
-        if !self.users().contains(&task.user) {
-            return Err(Error::Invalid("请选择主机允许的执行用户"));
-        }
-        if !(1..=1440).contains(&task.timeout) {
-            return Err(Error::Invalid("超时时间应为 1 到 1440 分钟"));
-        }
-        schedule::validate(&task.plans).map_err(Error::Invalid)
     }
 }
 

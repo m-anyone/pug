@@ -1,142 +1,81 @@
 use super::*;
-use std::cell::{Cell, RefCell};
-
-fn enabled() -> Plan {
-    Plan {
-        time: "04:00".into(),
-        days: vec![2],
-        enabled: true,
-    }
-}
+use std::cell::RefCell;
 
 #[test]
-fn external_units_are_never_claimed() -> Result<()> {
+fn restore_only_retires_units_with_the_managed_header() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join(TIMER);
-    assert_eq!(Unit::inspect(&path)?, Unit::Missing);
-    write(&path, b"[Unit]", 0o644)?;
-    assert_eq!(Unit::inspect(&path)?, Unit::Foreign);
-    let link = dir.path().join(SERVICE);
-    assert!(reconcile(dir.path(), &[enabled()], |_| panic!()).is_err());
-    assert!(!link.exists());
-    assert_eq!(fs::read(&path)?, b"[Unit]");
-    let text = timer(&["OnCalendar=Tue *-*-* 04:00:00".into()]);
-    write(&path, text.as_bytes(), 0o644)?;
-    assert!(Unit::inspect(&path)?.managed());
-    std::os::unix::fs::symlink(&path, &link)?;
-    assert_eq!(Unit::inspect(&link)?, Unit::Foreign);
-    assert!(reconcile(dir.path(), &[enabled()], |_| panic!()).is_err());
-    assert_eq!(fs::read_to_string(&path)?, text);
+    let timer = dir.path().join(TIMER);
+    let service = dir.path().join(SERVICE);
+    let other = dir.path().join("foreign");
+    fs::write(&timer, "[Unit]")?;
+    fs::write(&other, HEADER)?;
+    std::os::unix::fs::symlink(&other, &service)?;
+    cleanup(dir.path(), false, |_| panic!())?;
+    assert_eq!(fs::read_to_string(&timer)?, "[Unit]");
+    assert_eq!(fs::read_link(&service)?, other);
+
+    // Either resource can be missing or owned by another administrator.
+    fs::write(&timer, HEADER)?;
+    cleanup(dir.path(), false, |args| {
+        assert!(!args.contains(&SERVICE));
+        Ok(())
+    })?;
+    assert!(!timer.exists());
+    assert_eq!(fs::read_link(&service)?, other);
     Ok(())
 }
 
 #[test]
-fn restore_creates_repairs_and_reuses_the_timer() -> Result<()> {
+fn restore_retries_failed_stops_then_reloads_once() -> Result<()> {
     let dir = tempfile::tempdir()?;
+    let timer = dir.path().join(TIMER);
     let service = dir.path().join(SERVICE);
-    let file = dir.path().join(TIMER);
-    let calls = RefCell::new(Vec::new());
-    let run = |args: &[&str]| {
-        calls.borrow_mut().push(args[0].to_owned());
-        Ok(())
-    };
-    reconcile(dir.path(), &[enabled()], run)?;
-    assert_eq!(
-        calls.take(),
-        ["daemon-reload", "enable", "restart", "is-active"]
-    );
-    let text = fs::read_to_string(&file)?;
-    assert!(text.contains("OnCalendar=Tue *-*-* 04:00:00"));
-    assert!(text.contains("Persistent=false"));
-    let expected = fs::read_to_string(&service)?;
-    assert!(expected.contains("ExecStart=/usr/local/lib/pug/pug scheduled-reboot"));
-
-    reconcile(dir.path(), &[enabled()], run)?;
-    assert_eq!(calls.take(), ["is-enabled", "is-active"]);
-
-    let inactive = Cell::new(true);
-    reconcile(dir.path(), &[enabled()], |args| {
-        run(args)?;
-        if args[0] == "is-active" {
-            ensure!(!inactive.replace(false), "inactive");
-        }
-        Ok(())
-    })?;
-    assert_eq!(
-        calls.take(),
-        ["is-enabled", "is-active", "enable", "restart", "is-active"]
-    );
-
-    fs::remove_file(&service)?;
-    reconcile(dir.path(), &[enabled()], run)?;
-    assert_eq!(fs::read_to_string(&service)?, expected);
-    assert!(calls.take().iter().any(|call| call == "restart"));
-
-    let mut draft = enabled();
-    draft.enabled = false;
-    reconcile(dir.path(), &[draft], run)?;
-    assert!(!service.exists() && !file.exists());
-    reconcile(dir.path(), &[], |_| panic!())
-}
-
-#[test]
-fn failed_cleanup_still_removes_new_unit_files() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let disabled = Cell::new(false);
-    let result = reconcile(dir.path(), &[enabled()], |args| {
-        if args[0] == "disable" {
-            disabled.set(true);
-        }
-        ensure!(!matches!(args[0], "restart" | "stop"), "systemd failure");
+    fs::write(&timer, HEADER)?;
+    fs::write(&service, HEADER)?;
+    let result = cleanup(dir.path(), false, |args| {
+        anyhow::ensure!(args[0] != "stop", "simulated failure");
         Ok(())
     });
     assert!(result.is_err());
-    assert!(disabled.get());
-    assert!(!dir.path().join(SERVICE).exists() && !dir.path().join(TIMER).exists());
-    Ok(())
+    assert!(timer.exists() && service.exists());
+    let calls = RefCell::new(Vec::new());
+    cleanup(dir.path(), false, |args| {
+        calls.borrow_mut().push(args.join(" "));
+        Ok(())
+    })?;
+    assert_eq!(
+        calls.into_inner(),
+        [
+            "disable --now --no-block pug-reboot.timer",
+            "stop --no-block pug-reboot.service",
+            "daemon-reload",
+        ]
+    );
+    assert!(!timer.exists() && !service.exists());
+    cleanup(dir.path(), false, |_| panic!())
 }
 
 #[test]
-fn failed_activation_restores_the_previous_units() -> Result<()> {
-    for existing in [false, true] {
-        let dir = tempfile::tempdir()?;
-        let service = dir.path().join(SERVICE);
-        let file = dir.path().join(TIMER);
-        let previous = if existing {
-            let mut previous = enabled();
-            previous.days = vec![4];
-            reconcile(dir.path(), &[previous], |_| Ok(()))?;
-            Some((fs::read(&service)?, fs::read(&file)?))
-        } else {
-            None
-        };
-        let restarted = Cell::new(false);
-        let calls = RefCell::new(Vec::new());
-        let result = reconcile(dir.path(), &[enabled()], |args| {
-            calls.borrow_mut().push(args[0].to_owned());
-            if args[0] == "restart" {
-                restarted.set(true);
-            }
-            ensure!(
-                args[0] != "is-active" || !restarted.get(),
-                "failed health check"
-            );
-            Ok(())
-        });
-        assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("failed health check")
-        );
-        if let Some((unit, calendar)) = previous {
-            assert_eq!(fs::read(&service)?, unit);
-            assert_eq!(fs::read(&file)?, calendar);
-            assert_eq!(calls.take().last().unwrap(), "restart");
-        } else {
-            assert!(!service.exists() && !file.exists());
-            assert_eq!(&calls.take()[4..], ["stop", "disable", "daemon-reload"]);
-        }
-    }
-    Ok(())
+fn restore_retries_reload_after_the_unit_files_are_gone() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let timer = dir.path().join(TIMER);
+    let service = dir.path().join(SERVICE);
+    fs::write(&timer, HEADER)?;
+    fs::write(&service, HEADER)?;
+    let result = cleanup(dir.path(), true, |args| {
+        anyhow::ensure!(args[0] != "daemon-reload", "simulated failure");
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(!timer.exists() && !service.exists());
+
+    // The next install sees only reboot.json. Complete the pending reload
+    // before allowing migration to delete the last legacy resource.
+    let calls = RefCell::new(Vec::new());
+    cleanup(dir.path(), true, |args| {
+        calls.borrow_mut().push(args.join(" "));
+        Ok(())
+    })?;
+    assert_eq!(calls.into_inner(), ["daemon-reload"]);
+    cleanup(dir.path(), false, |_| panic!())
 }

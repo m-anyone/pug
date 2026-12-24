@@ -1,7 +1,8 @@
 mod history;
+mod reboot;
 mod worker;
 
-use super::{dispatch::Trigger, *};
+use super::{claim::Trigger, *};
 use crate::{auth::Accounts, config, system};
 
 impl Tasks {
@@ -14,6 +15,7 @@ impl Tasks {
 
 fn example() -> Definition {
     Definition {
+        action: None,
         name: "示例任务".into(),
         code: "echo example".into(),
         interpreter: "sh".into(),
@@ -136,7 +138,11 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
         .await?;
     assert!(
         tasks
-            .claim(task.id, &task.revision, Trigger::Scheduled(saved * 60))
+            .claim(
+                task.id,
+                &task.revision,
+                Trigger::Scheduled(saved * 60, None)
+            )
             .await?
             .is_none()
     );
@@ -162,7 +168,7 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
     assert_eq!(tasks.run(run.id).await?.output.as_deref(), Some("example"));
     assert!(tasks.history(None).await?[0].output.is_none());
     let now = system::unix_time() as i64;
-    let scheduled = |time| tasks.claim(task.id, &task.revision, Trigger::Scheduled(time));
+    let scheduled = |time| tasks.claim(task.id, &task.revision, Trigger::Scheduled(time, None));
     assert!(scheduled(now - 60).await?.is_none());
     let (run, worker) = scheduled(now).await?.unwrap();
     assert!(worker);
@@ -188,7 +194,7 @@ async fn manual_retries_and_scheduled_overlaps_return_one_worker() -> anyhow::Re
                 token.clone(),
                 task.id,
                 changed.revision.clone(),
-                Some(key.into())
+                Manual::Script(Some(key.into()))
             )
             .await,
         Err(Error::Conflict)
@@ -236,7 +242,7 @@ async fn check_scheduled_script(user: &str, code: &str, expected: &str) -> anyho
     // fixture history, keeping the installed CLI and production DB isolated.
     let base = store::revision(id, 1, &zone);
     let (claimed, _) = tasks
-        .claim(id, &base, Trigger::Scheduled(now))
+        .claim(id, &base, Trigger::Scheduled(now, None))
         .await?
         .unwrap();
     tokio::time::timeout(

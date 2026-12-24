@@ -13,6 +13,7 @@ use clap::{CommandFactory, Parser};
 use crate::{auth::Accounts, config::Config, http, update};
 
 pub(crate) use install::private_dir;
+pub(crate) use manage::systemctl;
 pub(crate) const PROGRAM: &str = "/usr/local/lib/pug";
 pub(crate) const BIN: &str = "/usr/local/lib/pug/pug";
 pub(crate) const CACHE: &str = "/var/cache/pug";
@@ -65,7 +66,6 @@ pub async fn run() -> Result<()> {
             install::check_root(Path::new(ROOT))?;
             install::uninstall(purge).await?;
         }
-        Command::ScheduledReboot => crate::reboot::run_due()?,
         Command::TaskWorker { run_id } => {
             let history = install::local::worker_history()?;
             crate::tasks::run_worker(&history, run_id).await?;

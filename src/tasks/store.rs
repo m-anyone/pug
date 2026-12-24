@@ -105,6 +105,10 @@ impl Tasks {
         let saved = if let Some((id, base)) = target {
             let row = Record::read(&mut tx, id).await?;
             row.check(base, timezone)?;
+            // The user's confirmation and existing history refer to this task type.
+            if row.definition.action != task.action {
+                return Err(Error::Invalid("请为其他任务类型新建任务"));
+            }
             sqlx::query_as::<_, Record>(
                 "UPDATE task SET definition=?, version=version+1, saved_minute=unixepoch()/60
                  WHERE id=? RETURNING *",

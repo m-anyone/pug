@@ -56,7 +56,7 @@ async fn restored_root_task_requires_a_current_grant_at_dispatch() -> anyhow::Re
     let (run, launch) = loop {
         let now = system::unix_time() as i64;
         if let Some(claim) = revoked
-            .claim(task.id, &task.revision, Trigger::Scheduled(now))
+            .claim(task.id, &task.revision, Trigger::Scheduled(now, None))
             .await?
         {
             break claim;

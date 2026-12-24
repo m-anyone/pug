@@ -59,7 +59,7 @@ async fn claims_keep_100_runs_per_task_including_active_workers() -> anyhow::Res
     let overlap = loop {
         let now = system::unix_time() as i64;
         if let Some((run, _)) = tasks
-            .claim(task.id, &task.revision, Trigger::Scheduled(now))
+            .claim(task.id, &task.revision, Trigger::Scheduled(now, None))
             .await?
         {
             break run;

@@ -162,6 +162,7 @@ async fn large_output_does_not_block_the_child() -> Result<()> {
 async fn systemd_runner_smoke() -> Result<()> {
     let id = 10_000_000_000 + i64::from(std::process::id());
     let mut task = Definition {
+        action: None,
         name: "runner smoke test".into(),
         code: r#"set -eu
 test "$(id -u)" != 0

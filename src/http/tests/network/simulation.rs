@@ -7,7 +7,12 @@ const SIM1_HISTORY: &str = "/api/network/history?page=1&name=sim1";
 
 async fn preview(db: &Accounts, file: &std::path::Path) -> Result<Router> {
     let network = crate::network::Network::simulated(file).await?;
-    router_with_network(&Config::default(), db.clone(), crate::reboot::now, network)
+    router_with_network(
+        &Config::default(),
+        db.clone(),
+        crate::reboot::request::now,
+        network,
+    )
 }
 
 async fn response_json(response: Response) -> Result<Value> {
