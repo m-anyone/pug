@@ -2,7 +2,7 @@
 
 Pug 将 React 前端嵌入 Rust 程序, 同一份 Linux 可执行文件提供 Web 服务和 CLI. Ubuntu 上的系统设置通过 D-Bus 读写, systemd 管理主服务和脚本执行器, Pug 服务统一调度脚本, 备份和重启预设.
 
-Mac 负责编辑源码和运行 Vite. Ubuntu 虚拟机负责 Linux 编译, 运行和系统设置测试. 开发后端以 root 身份运行并读写虚拟机里的 `/opt/pug` 和 `/var/lib/pug`. 请使用独立的开发虚拟机, 主机名和时区修改会真实生效.
+Mac 负责编辑源码和运行 Vite. Ubuntu 虚拟机负责 Linux 编译, 运行和系统设置测试. 开发后端以 root 身份运行并读写虚拟机里的 `/opt/pug`. 请使用独立的开发虚拟机, 主机名和时区修改会真实生效.
 
 ## 准备环境
 
@@ -81,13 +81,13 @@ make dev
 
 ### 配置和数据
 
-程序安装在 `/usr/local/lib/pug/pug`, 命令入口为 `/usr/local/bin/pug`. `/opt/pug` 只保存配置和数据. 还原目录后执行目标架构的 `sudo ./pug install` 即可恢复, 具体步骤见[备份和恢复](restore.md).
+程序安装在 `/opt/pug/bin/pug`, 命令入口为 `/usr/local/bin/pug`. 安装程序创建 systemd 服务 `/etc/systemd/system/pug.service`. `/opt/pug/backup` 保存用于回滚的上一版程序和校验信息, `/opt/pug/cache` 存放更新缓存.
 
 [配置模板](../config.example.toml) 对应虚拟机中的 `/opt/pug/config.toml`. 出站代理按字段读取 `proxy.http`, `proxy.https` 和 `proxy.no_proxy`. 空字段分别回退到进程环境中的 `HTTP_PROXY`, `HTTPS_PROXY` 和 `NO_PROXY`. 排查代理问题时, 分别核对前台进程和 systemd 服务的环境.
 
-管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug stop` 成功后, `/opt/pug` 只含 `config.toml` 和 `data/pug.db`.
+管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug backup` 和备份任务生成的归档只含 `pug/config.toml` 和 `pug/data/pug.db` 两个文件. 跨主机迁移时, 在目标机解包归档后用目标架构的程序执行 `sudo ./pug install`, 具体步骤见[备份和恢复](restore.md).
 
-登录会话保存在 `/var/lib/pug/sessions.db`, 任务运行记录和输出保存在 `/var/lib/pug/task-runs.db`. 两个本机库仅由 root 管理. 正常重启和重复安装会保留有效会话和运行历史. 在新系统恢复后需要重新登录, 运行历史从首次执行任务开始记录.
+登录会话保存在 `/opt/pug/local/sessions.db`, 任务运行记录和输出保存在 `/opt/pug/local/task-runs.db`. 两个本机库仅由 root 管理. 正常重启和重复安装会保留有效会话和运行历史. 在新系统恢复后需要重新登录, 运行历史从首次执行任务开始记录.
 
 每条会话同时记录管理员修订号和账号指纹. 指纹由用户名与主库中的带盐密码哈希计算得出. 服务启动时只保留指纹和修订号均匹配的有效会话. 签发, 查询和续期时再次校验账号.
 
