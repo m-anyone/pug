@@ -207,7 +207,6 @@ async fn spa_and_api_routes_stay_separate() -> Result<()> {
         "/logs",
         "/network",
         "/tasks",
-        "/reboot",
         "/settings",
         "/system",
     ] {
@@ -215,7 +214,7 @@ async fn spa_and_api_routes_stay_separate() -> Result<()> {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["content-type"], "text/html");
     }
-    for path in ["/api/invalid", "/assets/not-present.js"] {
+    for path in ["/missing-page", "/api/invalid", "/assets/not-present.js"] {
         assert_eq!(
             call(&app, path, "GET", Value::Null, "").await.status(),
             StatusCode::NOT_FOUND
@@ -308,7 +307,6 @@ async fn subpath_scopes_the_panel_api_and_session() -> Result<()> {
             "/ops/pug/",
             "/ops/pug/tasks",
             "/ops/pug/network",
-            "/ops/pug/reboot",
             "/ops/pug/settings",
             "/ops/pug/login",
             "/ops/pug/logs",

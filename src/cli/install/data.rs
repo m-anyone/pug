@@ -10,7 +10,7 @@ pub fn check_root(root: &Path) -> Result<()> {
     let data = root.join("data");
     paths::check_dir(&data)?;
     paths::check_file(&data.join("pug.db"))?;
-    for name in ["pug.db-wal", "pug.db-shm", "pug.db-journal", "reboot.json"] {
+    for name in ["pug.db-wal", "pug.db-shm", "pug.db-journal"] {
         let path = data.join(name);
         if paths::exists(&path)? {
             paths::check_file(&path)?;

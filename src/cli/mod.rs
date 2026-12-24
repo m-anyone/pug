@@ -14,7 +14,6 @@ use clap::{CommandFactory, Parser};
 use crate::{auth::Accounts, config::Config, http, update};
 
 pub(crate) use install::{check_root, private_dir};
-pub(crate) use manage::systemctl;
 pub(crate) const PROGRAM: &str = "/usr/local/lib/pug";
 pub(crate) const BIN: &str = "/usr/local/lib/pug/pug";
 pub(crate) const CACHE: &str = "/var/cache/pug";

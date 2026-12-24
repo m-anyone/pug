@@ -70,11 +70,18 @@ async fn restore_portable_data_after_account_and_task_changes() -> Result<()> {
     let zone = system::local_timezone();
     let reboot = Definition::reboot(
         "重启主机".into(),
-        vec![Plan {
-            kind: "week".into(),
-            cron: "30 4 * * 0".into(),
-            enabled: true,
-        }],
+        vec![
+            Plan {
+                kind: "week".into(),
+                cron: "30 4 * * 0".into(),
+                enabled: true,
+            },
+            Plan {
+                kind: "daily".into(),
+                cron: "15 3 * * *".into(),
+                enabled: false,
+            },
+        ],
     );
     let preset = tasks.save(&token, None, reboot, &zone, None).await?;
     let first = tasks

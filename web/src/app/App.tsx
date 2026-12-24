@@ -49,8 +49,6 @@ export function App() {
   if (session.isError && !session.data) {
     return <div className={styles.center}><Failure error={session.error} retry={session.refetch} /></div>;
   }
-  // Resolve old bookmarks before login so the return path is also the new task list.
-  if (location.pathname === '/reboot') return <Navigate to="/tasks" replace />;
   if (!session.data) {
     if (location.pathname !== '/login') {
       return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;

@@ -48,11 +48,9 @@ pub async fn uninstall(purge: bool) -> Result<()> {
                 "Unmount {mount} before purge"
             );
         }
-        crate::reboot::retire()?;
         super::local::purge()?;
     } else {
         let db = Accounts::portable(Path::new(DATABASE), false).await?;
-        crate::reboot::migrate(db.pool()).await?;
         crate::tasks::disarm(db.pool()).await?;
         db.close().await;
     }

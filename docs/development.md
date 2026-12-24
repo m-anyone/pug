@@ -85,7 +85,7 @@ make dev
 
 [配置模板](../config.example.toml) 对应虚拟机中的 `/opt/pug/config.toml`. 出站代理按字段读取 `proxy.http`, `proxy.https` 和 `proxy.no_proxy`. 空字段分别回退到进程环境中的 `HTTP_PROXY`, `HTTPS_PROXY` 和 `NO_PROXY`. 排查代理问题时, 分别核对前台进程和 systemd 服务的环境.
 
-管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug stop` 成功后, `/opt/pug` 只含 `config.toml` 和 `data/pug.db`. 旧版 `data/reboot.json` 在服务启动时迁入主库.
+管理员账号和任务定义保存在 `/opt/pug/data/pug.db`. `sudo pug stop` 成功后, `/opt/pug` 只含 `config.toml` 和 `data/pug.db`.
 
 登录会话保存在 `/var/lib/pug/sessions.db`, 任务运行记录和输出保存在 `/var/lib/pug/task-runs.db`. 两个本机库仅由 root 管理. 正常重启和重复安装会保留有效会话和运行历史. 在新系统恢复后需要重新登录, 运行历史从首次执行任务开始记录.
 
@@ -134,8 +134,6 @@ CLI 和执行器共用[在线备份](../src/backup/mod.rs)逻辑. 获取维护�
 在定时任务接口中, 重启预设的定义只含 `name`, `action: "reboot"` 和可选的 `plans`. 保存时核对类型, 版本和时区. 手动执行预设时向 `POST /api/tasks/{id}/reboot` 提交 `revision`, `requestId` 和 `confirm: true`. 系统页单独使用 `POST /api/reboot/now` 并提交 `confirm: true`.
 
 **两种入口和定时触发都会重启整台 Linux 主机.** [重启请求](../src/reboot/request.rs)先尝试获取维护锁, 再由 systemd 受理. 接受请求后, 锁文件中的开机时长标记保护后续 30 秒, 主机重启时由系统清理. 重启预设与脚本共用任务历史, 成功表示系统已受理请求, 系统忙时记为已跳过. 重启执行结果保存在本机历史库, `user` 为空串, `exitCode` 为 `null`.
-
-[旧计划迁移](../src/reboot/migration.rs)在服务启动时把 `reboot.json` 中的所有计划合并为一条任务定义. 迁移使用保留的创建请求标识, 中断后再次启动会核对已写入的任务, 完成旧单元清理和 systemd 重载后移除 JSON 文件.
 
 "日志"页的"开关机记录"标签 (`/logs?tab=power`) 通过 `GET /api/reboot/history` 读取主机记录. 手动重启后, 页面每 4 秒通过同一接口核对本次开机时长, 最多等待 2 分钟. 开关机记录取自 wtmp, wtmpdb 或 systemd journal, 最多返回最近 30 个事件. 页面按相邻的开机和关机事件计算运行时长, 本次开机优先使用内核报告的运行时长.
 

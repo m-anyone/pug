@@ -111,10 +111,6 @@ pub(crate) async fn run_task(directory: &str, task_key: &str, filename: &str) ->
 
 async fn create(root: &Path, destination: Destination) -> Result<PathBuf> {
     cli::check_root(root)?;
-    ensure!(
-        !root.join("data/reboot.json").try_exists()?,
-        "请先执行 pug install 完成旧版重启计划迁移"
-    );
     // Stage outside the live data directory. The archiver only sees the
     // checked portable files, never WALs, host databases or previous backups.
     let data = snapshot::capture(root).await?;

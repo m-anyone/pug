@@ -12,21 +12,21 @@ import time
 
 from restore_backup import BackupProbe
 from restore_logs import LogProbe, check_command, check_worker_log
-from restore_reboot import LEGACY, REBOOT, TIMER, UNITS, WANTS, RebootProbe, seed_legacy
+from restore_reboot import RebootProbe
 from restore_tasks import ARTIFACT, RootProbe, TaskProbe, WorkerProbe
 from restore_traffic import TrafficProbe
 
 ROOT = Path("/opt/pug")
 CLI = Path("/usr/local/bin/pug")
 PROGRAM = Path("/usr/local/lib/pug")
+UNITS = Path("/etc/systemd/system")
 SERVICE = "pug.service"
 WORKSPACE = ARTIFACT.parent
 PRIVATE = Path("/var/lib/private/pug-task")
 LOCAL = Path("/var/lib/pug")
 RUN_DB = LOCAL / "task-runs.db"
 SESSIONS = LOCAL / "sessions.db"
-HOST_FILES = [CLI, PROGRAM, Path("/var/cache/pug"), UNITS / SERVICE,
-              UNITS / TIMER, UNITS / REBOOT, WANTS, LOCAL]
+HOST_FILES = [CLI, PROGRAM, Path("/var/cache/pug"), UNITS / SERVICE, LOCAL]
 
 
 def run(*args, input=None):
@@ -38,18 +38,16 @@ def require_empty_host():
     # dangling links, leftover data and services managed outside /etc.
     if sys.platform != "linux" or os.geteuid() != 0 or not __debug__:
         raise SystemExit("Run with python3 as root on a disposable Linux VM")
-    drop_ins = [UNITS / f"{unit}.d" for unit in (SERVICE, TIMER, REBOOT)]
-    for path in [ROOT, WORKSPACE, PRIVATE, *drop_ins, *HOST_FILES]:
+    for path in [ROOT, WORKSPACE, PRIVATE, UNITS / f"{SERVICE}.d", *HOST_FILES]:
         if os.path.lexists(path):
             raise SystemExit(f"Expected a clean VM, found {path}")
     for path in [Path("/etc/passwd"), Path("/etc/group")]:
         if any(line.startswith("pug-task:") for line in path.read_text().splitlines()):
             raise SystemExit(f"Expected a free dynamic user name in {path}")
-    for unit in [SERVICE, TIMER, REBOOT]:
-        state = subprocess.run(["systemctl", "show", "-p", "LoadState", "--value", unit],
-                               stdout=subprocess.PIPE)
-        if state.stdout.strip() != b"not-found":
-            raise SystemExit(f"Expected an unused unit name: {unit}")
+    state = subprocess.run(["systemctl", "show", "-p", "LoadState", "--value", SERVICE],
+                           stdout=subprocess.PIPE)
+    if state.stdout.strip() != b"not-found":
+        raise SystemExit(f"Expected an unused unit name: {SERVICE}")
 
 
 def fail_service_install(binary, *options):
@@ -235,22 +233,16 @@ def run_fixture(binary):
     traffic.check(probe)
     check_isolation()
     username = run(CLI, "username")
+    reboot = RebootProbe(probe, day)
     run(CLI, "stop")
     check_portable()
+    # Reject first-install overrides during repair and retain the saved settings.
+    attempt = subprocess.run([CLI, "install", "--base-path", "/other/"], capture_output=True)
+    assert attempt.returncode and b"config.toml" in attempt.stderr, attempt.stderr
     assert config_path.read_bytes() == config
-    # An invalid legacy schedule must survive a failed repair for correction.
-    invalid = '[{"time":"25:37","days":[1],"enabled":true}]'
-    LEGACY.write_text(invalid)
-    LEGACY.chmod(0o600)
-    attempt = subprocess.run([CLI, "install"], capture_output=True)
-    assert attempt.returncode and b"reboot.json" in attempt.stderr, attempt.stderr
-    assert LEGACY.read_text() == invalid
-    seed_legacy(day)
     run(CLI, "install")
     probe.check_local_run(old_run)
     check_command(probe, "system", "安装或修复 Pug", result="failure")
-    reboot = RebootProbe(probe, day)
-    run(CLI, "install")
     reboot.check()
     reboot.edit()
     run(CLI, "restart")
@@ -354,11 +346,9 @@ def exercise(binary):
     try:
         run_fixture(binary)
     finally:
-        # Keep failed fixtures for diagnosis with both schedulers stopped.
+        # Keep failed fixtures for diagnosis with scheduling stopped.
         if (UNITS / SERVICE).is_file():
             run("systemctl", "stop", SERVICE)
-        if (UNITS / TIMER).is_file():
-            run("systemctl", "disable", "--now", TIMER)
 
 
 if __name__ == "__main__":

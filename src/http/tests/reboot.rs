@@ -83,10 +83,6 @@ async fn immediate_reboot_requires_authenticated_same_origin_post_and_confirmati
     );
     let get = call(&app, path, "GET", Value::Null, &cookie).await;
     assert_eq!(get.status(), StatusCode::METHOD_NOT_ALLOWED);
-    for method in ["GET", "PUT"] {
-        let old = call(&app, "/api/reboot", method, json!({"plans":[]}), &cookie).await;
-        assert_eq!(old.status(), StatusCode::NOT_FOUND);
-    }
     for body in [
         json!({}),
         json!({"confirm":false}),

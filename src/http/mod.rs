@@ -156,9 +156,6 @@ async fn add_slash(uri: Uri) -> Redirect {
 pub async fn serve(config: Config, db: Accounts) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.http.addr()).await?;
     let app = router(&config, db.clone())?;
-    // Upgrades start the service directly. Import legacy plans before either
-    // HTTP clients or the minute scheduler can access the new tasks.
-    crate::reboot::migrate(db.pool()).await?;
     crate::tasks::Tasks::new(db.pool(), &config.tasks)
         .start()
         .await;

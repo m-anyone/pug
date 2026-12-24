@@ -39,6 +39,7 @@ fn is_zero(timeout: &i64) -> bool {
 }
 
 impl Definition {
+    #[cfg(test)]
     pub(crate) fn reboot(name: String, plans: Vec<Plan>) -> Self {
         Self {
             name,

@@ -25,7 +25,7 @@
 
 - 每次增删查改功能都要验证可恢复性. 执行 `make test-restore` 并按本次改动补充恢复用例, 在交付时说明验证结果.
 - Pug 的配置和需要跨主机恢复的数据统一保存在 `/opt/pug`. 在空环境还原该目录后, 由目标架构的 `pug install` 重建所需的系统资源.
-- 验证 `pug stop` 成功后 `/opt/pug` 只包含 `config.toml`, `data/pug.db` 和可选的 `data/reboot.json`. 运行期的 SQLite 附属文件由 SQLite 管理.
+- 验证 `pug stop` 成功后 `/opt/pug` 只包含 `config.toml` 和 `data/pug.db`. 运行期的 SQLite 附属文件由 SQLite 管理.
 - 登录会话保存在仅由 root 管理的 `/var/lib/pug/sessions.db`. 验证原机正常重启和重复安装保留有效会话, 切换管理员账号或在新机恢复后原令牌失效, `pug uninstall --purge` 清除本机会话库.
 - 验证新增数据能读取, 修改后的值和启用状态保留, 已删除内容保持删除. 只读功能验证恢复后读取的来源和结果, 主机相关信息以目标系统为准.
 - 主机系统配置由操作系统持久化, 硬件信息和运行状态实时采集. 迁移后按目标机的网卡, 网络服务和已保存的 Wi-Fi 读取, 验证原有网络配置保持一致.

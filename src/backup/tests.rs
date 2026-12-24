@@ -134,9 +134,6 @@ async fn invalid_sources_never_publish_or_print_configuration() -> Result<()> {
     let backup = async || create(src.path(), Destination::from_argument(&out)?).await;
     assert!(backup().await.is_err()); // Empty administrator table.
     db.initialize().await?;
-    fs::write(src.path().join("data/reboot.json"), b"{}")?;
-    assert!(backup().await.is_err());
-    fs::rename(src.path().join("data/reboot.json"), src.path().join("old"))?;
     fs::write(src.path().join("config.toml"), "api-key = private-secret")?;
     assert!(!format!("{:#}", backup().await.unwrap_err()).contains("private-secret"));
     fs::write(src.path().join("config.toml"), CONFIG)?;
